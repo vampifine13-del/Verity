@@ -1,0 +1,63 @@
+name: Сборка Verity
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verity
+          path: dist/Verity-Windows.zip
+          compression-level: 0
+
+  test:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: verity
+      - name: Распаковать
+        run: Expand-Archive Verity-Windows.zip -DestinationPath t
+      - name: Проверить модули и окно
+        shell: pwsh
+        run: |
+          $v = "$pwd\t\Verity"
+          $env:PATH = "$v\runtime;$v\runtime\Library\bin;$env:PATH"
+          $env:TCL_LIBRARY = "$v\runtime\Library\lib\tcl8.6"
+          $env:TK_LIBRARY = "$v\runtime\Library\lib\tk8.6"
+          $env:PYTHONIOENCODING = "utf-8"
+          & "$v\runtime\python.exe" ci\smoke.py $v
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Запустить Verity.exe
+        shell: pwsh
+        run: |
+          Start-Process t\Verity\Verity.exe
+          Start-Sleep 15
+          if (Test-Path t\Verity\app\error.txt) { Get-Content t\Verity\app\error.txt -Encoding utf8; exit 1 }
+          $p = Get-Process pythonw -ErrorAction SilentlyContinue
+          if (-not $p) { Get-Content t\Verity\app\data\log.txt -ErrorAction SilentlyContinue; exit 1 }
+          $p | Stop-Process -Force
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verity
+      - run: gh release create "v1.0.${{ github.run_number }}" Verity-Windows.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Verity 1.0.${{ github.run_number }}" --notes "Скачай Verity-Windows.zip, распакуй всё и запусти Verity.exe."
+        env:
+          GH_TOKEN: ${{ github.token }}
