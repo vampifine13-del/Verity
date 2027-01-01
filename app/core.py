@@ -28,12 +28,14 @@ class Store:
 
 config = Store("config.json", {
     "api_key": "",
-    "models": ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"],
+    "models": ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
     "voice": "ru-RU-DmitryNeural",
     "wake": False,
     "speak": True,
     "anchor": None,
 })
+if config.d["models"][0] == "gemini-3.5-flash-lite" and len(config.d["models"]) == 3:  # старый порядок
+    config.d["models"] = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 if config.d["voice"] == "ru-RU-SvetlanaNeural":  # настройка из первой версии
     config.d["voice"] = "ru-RU-DmitryNeural"
 memory = Store("memory.json", {"facts": [], "apps": {}, "history": []})

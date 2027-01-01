@@ -1,5 +1,5 @@
 """Всё, что Verity умеет делать с ноутбуком."""
-import base64, ctypes, difflib, io, json, os, subprocess, sys, time, uuid, webbrowser
+import base64, ctypes, difflib, io, json, os, subprocess, sys, threading, time, uuid, webbrowser
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -258,7 +258,19 @@ def _terminal_active():
     return any(m in text for m in marks) or title.value.strip().lower() in ("выполнить", "run")
 
 
+def _own_window():
+    """Активно ли сейчас окно самой Verity (тогда печатать нельзя: текст уйдёт ей)."""
+    if not WIN:
+        return False
+    u = ctypes.windll.user32
+    pid = ctypes.c_ulong()
+    u.GetWindowThreadProcessId(u.GetForegroundWindow(), ctypes.byref(pid))
+    return pid.value == os.getpid()
+
+
 def type_text(text, press_enter=False):
+    if _own_window():
+        return "Не напечатано: активна сама Verity. Сначала кликни по нужному полю."
     if _terminal_active() and not confirm(f"Напечатать это в командном окне?\n\n{text}"):
         return "Пользователь отменил"
     import pyperclip
@@ -314,7 +326,40 @@ def _window_title():
 
 def ask_chatgpt(text):
     webbrowser.open("https://chatgpt.com/?q=" + quote_plus(text))
-    return "Открыл ChatGPT с этим текстом. Проверь look_at_screen, отправился ли он; если нет, нажми enter."
+    for _ in range(40):  # ждём, пока откроется вкладка
+        time.sleep(0.5)
+        if "chatgpt" in _window_title().lower():
+            break
+    else:
+        return "Открыл ChatGPT, но его окно не активно. Посмотри на экран: если запрос не отправлен, кликни по полю и нажми enter."
+    time.sleep(4)
+    _gui().press("enter")  # если сайт уже отправил сам, Enter в пустом поле ничего не делает
+    return "Открыл ChatGPT и нажал Enter. Проверь на экране, что запрос отправился."
+
+
+# ---------- управление окнами ----------
+def scroll(direction, times=3):
+    _gui().scroll((-300 if direction == "down" else 300) * max(1, min(int(times), 10)))
+    return "Прокрутил"
+
+
+def focus_window(title):
+    import pygetwindow
+    for w in pygetwindow.getAllWindows():
+        if title.lower() in w.title.lower():
+            if w.isMinimized:
+                w.restore()
+            _gui().press("alt")  # без этого Windows может не отдать фокус
+            w.activate()
+            return f"Переключился на «{w.title}»"
+    titles = [t for t in pygetwindow.getAllTitles() if t.strip()]
+    return "Такого окна нет. Открыты: " + "; ".join(titles[:15])
+
+
+def confirm_action(description):
+    if confirm(f"Verity хочет сделать:\n\n{description}\n\nРазрешить?"):
+        return "Пользователь разрешил"
+    return "Пользователь НЕ разрешил. Не делай этого."
 
 
 def open_and_type(target, text, press_enter=False):
@@ -325,6 +370,8 @@ def open_and_type(target, text, press_enter=False):
         if not opened.startswith("Запустил"):
             return opened
     time.sleep(7)
+    if _own_window():
+        return f"{opened}, но новое окно не стало активным. Кликни по нужному полю и вызови type_text."
     typed = type_text(text, press_enter)
     return (f"{opened}. {typed}. Активное окно: «{_window_title()}». Проверь look_at_screen, что текст в нужном поле; "
             "если нет, кликни по полю и вызови type_text.")
@@ -347,7 +394,10 @@ DECLARATIONS = [
     _d(find_program, "Найти exe/ярлык на дисках, если open_app не нашёл", ["name"], name=S),
     _d(remember_app, "Запомнить, где лежит программа (alias - как её называет пользователь)", ["alias", "path"], alias=S, path=S),
     _d(close_app, "Закрыть процесс", ["process_name"], process_name=S),
-    _d(ask_chatgpt, "Открыть ChatGPT и отправить ему текст", ["text"], text=S),
+    _d(ask_chatgpt, "Открыть ChatGPT, отправить ему запрос и нажать Enter. Картинки/фото тоже: text='Сгенерируй фото: ...'", ["text"], text=S),
+    _d(scroll, "Прокрутить колёсиком: direction = up|down", ["direction"], direction=S, times=I),
+    _d(focus_window, "Переключиться на открытое окно по части названия", ["title"], title=S),
+    _d(confirm_action, "Спросить у пользователя разрешение перед отправкой сообщения человеку, покупкой или удалением", ["description"], description=S),
     _d(open_and_type, "Открыть сайт или приложение и напечатать там текст. target - адрес сайта или название программы", ["target", "text"], target=S, text=S, press_enter=B),
     _d(open_website, "Открыть сайт на экране", ["url"], url=S),
     _d(play_in_background, "Музыка или видео с YouTube в фоне (только звук, без окон). latest_from_channel=true - последнее видео канала", ["query"], query=S, latest_from_channel=B),
@@ -368,14 +418,34 @@ DECLARATIONS = [
 ]
 
 
+# после этих действий модель сразу получает снимок экрана (и сколько секунд перед ним ждать)
+SEE_AFTER = {"click": 1.5, "type_text": 1.5, "press_keys": 1.5, "scroll": 1, "focus_window": 1,
+             "open_app": 4, "open_website": 4, "open_and_type": 2, "ask_chatgpt": 3, "open_roblox": 5}
+CONTROL = set(SEE_AFTER) | {"look_at_screen"}
+stop = threading.Event()  # пользователь просит остановиться
+on_control = lambda: None  # окно Verity прячется, чтобы не мешать кликам
+
+
 def run(name, args):
     fn = FUNCS.get(name)
     if not fn:
         return f"Нет такой функции: {name}"
+    if stop.is_set():
+        return "Остановлено пользователем"
+    if name in CONTROL:
+        on_control()
     try:
         result = fn(**(args or {}))
     except Exception as e:
+        if type(e).__name__ == "FailSafeException":
+            stop.set()
         result = f"Ошибка: {type(e).__name__}: {e}"
     if name != "look_at_screen":  # в журнал, чтобы было видно, что он делал на самом деле
         print(f"{datetime.now():%H:%M:%S} {name}({args}) -> {str(result)[:400]}", flush=True)
+    if name in SEE_AFTER and not stop.is_set():
+        try:
+            time.sleep(SEE_AFTER[name])
+            result = {**look_at_screen(), "done": result}
+        except Exception as e:
+            print("screen:", e, flush=True)
     return result

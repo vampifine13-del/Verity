@@ -11,6 +11,7 @@ os.environ["PATH"] = str(_here.parent / "lib" / "bin") + os.pathsep + os.environ
 
 from PIL import Image, ImageTk
 import audio
+import tools
 from brain import Brain
 from core import BASE, config, reminders
 
@@ -188,9 +189,17 @@ class App:
             Image.open(path).convert("RGBA").save(IMAGE)
             self.draw_face()
 
+    def ghost(self, on):
+        """Прозрачное окно не попадает на снимки и пропускает клики."""
+        self.root.attributes("-alpha", 0.0 if on else 1.0)
+
     def poll(self):
         while not events.empty():
-            self.show(events.get())
+            event = events.get()
+            if isinstance(event, bool):
+                self.ghost(event)
+            else:
+                self.show(event)
         self.root.after(100, self.poll)
 
     def close(self):
@@ -202,7 +211,10 @@ class App:
 def handle(text):
     def work():
         events.put("Думаю…")
-        answer = brain.ask(text)
+        try:
+            answer = brain.ask(text)
+        finally:
+            events.put(False)  # снова показать Verity
         events.put(answer)
         audio.say(answer)
     threading.Thread(target=work, daemon=True).start()
@@ -210,6 +222,26 @@ def handle(text):
 
 def key_down(code):
     return sys.platform == "win32" and bool(ctypes.windll.user32.GetAsyncKeyState(code) & 0x8000)
+
+
+def hide_for_control():
+    events.put(True)
+    time.sleep(0.3)
+
+
+def escape_loop():
+    """Подержать Esc = остановить то, что Verity сейчас делает."""
+    while not quit_flag.is_set():
+        time.sleep(0.1)
+        began = time.time()
+        while key_down(0x1B) and time.time() - began < 0.7:
+            time.sleep(0.05)
+        if time.time() - began >= 0.7 and key_down(0x1B):
+            tools.stop.set()
+            events.put(False)
+            events.put("Останавливаюсь.")
+            while key_down(0x1B):
+                time.sleep(0.1)
 
 
 def hotkey_loop():
@@ -298,6 +330,8 @@ if __name__ == "__main__":
             sys.exit()  # уже запущена
         sys.stdout = sys.stderr = open(BASE / "data" / "log.txt", "a", encoding="utf-8", buffering=1)
     app = App()
+    tools.on_control = hide_for_control
+    threading.Thread(target=escape_loop, daemon=True).start()
     threading.Thread(target=hotkey_loop, daemon=True).start()
     threading.Thread(target=listen_loop, daemon=True).start()
     threading.Thread(target=reminder_loop, daemon=True).start()

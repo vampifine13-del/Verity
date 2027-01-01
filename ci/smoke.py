@@ -38,6 +38,27 @@ assert verity.ctrl_keys(event) == "break"
 app.root.update()
 assert app.key_entry.get() == "test-key-123", "Ctrl+V"
 app.key_window.destroy()
+app.ghost(True)
+app.root.update()
+app.ghost(False)
+
+# цикл управления с поддельным Gemini: действие -> снимок экрана -> ответ
+import json, brain, tools, requests
+from core import config
+config.d["api_key"] = "x"
+sent = []
+replies = [{"functionCall": {"name": "scroll", "args": {"direction": "down"}}}, {"text": "Готово."}]
+class Reply:
+    ok, status_code, text = True, 200, ""
+    def __init__(self, part): self.part = part
+    def json(self): return {"candidates": [{"content": {"role": "model", "parts": [self.part]}}]}
+def fake_post(url, json=None, **kw):
+    sent.append(repr(json["contents"]))
+    return Reply(replies.pop(0))
+requests.post = fake_post
+assert brain.Brain().ask("прокрути вниз") == "Готово."
+assert "inlineData" in sent[1] and "Прокрутил" in sent[1], "нет снимка экрана после действия"
+print("управление и снимок экрана работают")
 app.root.destroy()
 assert verity.key_down(verity.HOTKEY) is False
 
