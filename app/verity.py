@@ -16,7 +16,7 @@ from brain import Brain
 from core import BASE, config, reminders
 
 YELLOW, LIGHT, INK, KEY = "#ffd71a", "#fff0a6", "#141414", "#010203"
-SIZE = 260  # размер смайлика в пикселях
+SIZE = 190  # размер смайлика в пикселях
 HOTKEY = 0x52  # клавиша R (в русской раскладке на ней «К»)
 IMAGE = BASE / "verity.png"
 brain, events, quit_flag, ptt_active = Brain(), queue.Queue(), threading.Event(), threading.Event()
@@ -52,10 +52,10 @@ class App:
         self.draw_face()
         self.panel = tk.Frame(r, bg=YELLOW, padx=10, pady=10)
         self.text = tk.Label(self.panel, text="Привет! Я Verity. Зажми R и говори.", bg=YELLOW, fg=INK,
-                             wraplength=360, justify="left", font=("Segoe UI", 14, "bold"), anchor="w")
+                             wraplength=300, justify="left", font=("Segoe UI", 12, "bold"), anchor="w")
         self.text.pack(fill="x")
         self.entry = tk.Entry(self.panel, bg=LIGHT, fg=INK, insertbackground=INK, relief="flat",
-                              font=("Segoe UI", 14), width=34)
+                              font=("Segoe UI", 12), width=32)
         self.entry.pack(fill="x", pady=(8, 0), ipady=4)
         self.entry.bind("<Return>", self.send)
         self.panel.pack(side="right", anchor="n", padx=(0, 6), pady=(SIZE // 7, 0))
@@ -84,7 +84,7 @@ class App:
             c.create_image(SIZE // 2, SIZE // 2, image=self.photo)
         else:  # временный значок, пока нет своей картинки
             c.create_oval(10, 10, SIZE - 10, SIZE - 10, fill=YELLOW, outline="")
-            c.create_text(SIZE // 2, SIZE // 2, text="V", fill=INK, font=("Segoe UI", 80, "bold"))
+            c.create_text(SIZE // 2, SIZE // 2, text="V", fill=INK, font=("Segoe UI", SIZE // 3, "bold"))
 
     def press(self, e):
         self.start = (e.x_root, e.y_root, self.root.winfo_x(), self.root.winfo_y())
