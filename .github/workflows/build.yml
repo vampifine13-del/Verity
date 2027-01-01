@@ -29,11 +29,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Скачать сборку
-        run: gh run download "${{ github.run_id }}" --name verity --repo "${{ github.repository }}"
+        run: gh run download "${{ github.run_id }}" --name verity --dir dl --repo "${{ github.repository }}"
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Распаковать
-        run: Expand-Archive Verity-Windows.zip -DestinationPath t
+        run: Expand-Archive dl\Verity-Windows.zip -DestinationPath t
       - name: Проверить модули и окно
         shell: pwsh
         run: |
@@ -62,9 +62,9 @@ jobs:
       actions: read
     steps:
       - name: Скачать сборку
-        run: gh run download "${{ github.run_id }}" --name verity --repo "${{ github.repository }}"
+        run: gh run download "${{ github.run_id }}" --name verity --dir dl --repo "${{ github.repository }}"
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: gh release create "v1.0.${{ github.run_number }}" Verity-Windows.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Verity 1.0.${{ github.run_number }}" --notes "Скачай Verity-Windows.zip, распакуй всё и запусти Verity.exe."
+      - run: gh release create "v1.0.${{ github.run_number }}" dl/Verity-Windows.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Verity 1.0.${{ github.run_number }}" --notes "Скачай Verity-Windows.zip, распакуй всё и запусти Verity.exe."
         env:
           GH_TOKEN: ${{ github.token }}
