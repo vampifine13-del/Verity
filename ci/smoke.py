@@ -21,5 +21,29 @@ assert "Напомню" in tools.add_reminder("проверка", in_minutes=60)
 app = verity.App()
 app.root.update()
 assert verity.IMAGE.exists() and app.photo
+for _ in range(2):  # свернуть и развернуть: правый край не должен ехать
+    app.start, app.moved = (0, 0, 0, 0), False
+    app.release(None)
+    app.root.update()
+    assert abs(app.root.winfo_x() + app.root.winfo_width() - app.right) <= 2, "смайлик уехал"
 app.root.destroy()
+assert verity.key_down(verity.HOTKEY) is False
+
+import audio, wave
+from core import DATA
+try:
+    audio.music.play(str(DATA / "net.mp3"), wait=5)
+    raise SystemExit("нет файла, а звук якобы пошёл")
+except RuntimeError as e:
+    print("ошибка звука видна:", str(e)[:150])
+wav = DATA / "beep.wav"
+with wave.open(str(wav), "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b"\0\0" * 16000)
+try:
+    audio.music.play(str(wav), wait=10)
+    print("звук играет")
+except RuntimeError as e:
+    assert "Устройство вывода" in str(e), e  # на сервере может не быть колонок
+    print("на сервере нет колонок:", e)
+audio.music.stop()
 print("OK")

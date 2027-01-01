@@ -17,35 +17,52 @@ class Player:
         self.duck = False
         self.title = None
 
-    def play(self, source, headers=None, title=None):
+    def play(self, source, headers=None, title=None, wait=20):
+        """Запускает звук и возвращается только когда он реально пошёл, иначе RuntimeError."""
         self.stop()
-        cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "quiet"]
+        cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-nostdin"]
         if source.startswith("http"):
             cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
             if headers:
                 cmd += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())]
         cmd += ["-i", source, "-vn", "-f", "s16le", "-ar", str(RATE), "-ac", "2", "pipe:1"]
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, creationflags=NOWIN)
-        self.paused, self.title = False, title
-        t = threading.Thread(target=self._pump, args=(self.proc,), daemon=True)
+        log = open(DATA / "ffmpeg.log", "w", encoding="utf-8")
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=log, creationflags=NOWIN)
+        log.close()
+        self.proc, self.paused, self.title = proc, False, title
+        started, errors = threading.Event(), []
+        t = threading.Thread(target=self._pump, args=(proc, started, errors), daemon=True)
         t.start()
+        deadline = time.time() + wait
+        while not started.is_set() and t.is_alive() and time.time() < deadline:
+            time.sleep(0.1)
+        if not started.is_set():
+            self.stop()
+            detail = errors[0] if errors else (DATA / "ffmpeg.log").read_text(encoding="utf-8", errors="replace")[-300:]
+            raise RuntimeError("звук не пошёл. " + detail.strip())
         return t
 
-    def _pump(self, proc):
-        with sd.RawOutputStream(samplerate=RATE, channels=2, dtype="int16") as out:
-            while self.proc is proc:
-                if self.paused:
-                    time.sleep(0.1)
-                    continue
-                raw = proc.stdout.read(9600)
-                if not raw:
-                    break
-                vol = self.volume * (0.25 if self.duck else 1)
-                a = np.frombuffer(raw[: len(raw) // 4 * 4], dtype=np.int16) * vol
-                out.write(a.astype(np.int16).tobytes())
-        if self.proc is proc:
-            self.proc, self.title = None, None
-        proc.kill()
+    def _pump(self, proc, started, errors):
+        try:
+            with sd.RawOutputStream(samplerate=RATE, channels=2, dtype="int16") as out:
+                while self.proc is proc:
+                    if self.paused:
+                        time.sleep(0.1)
+                        continue
+                    raw = proc.stdout.read(9600)
+                    if not raw:
+                        break
+                    vol = self.volume * (0.25 if self.duck else 1)
+                    a = np.frombuffer(raw[: len(raw) // 4 * 4], dtype=np.int16) * vol
+                    out.write(a.astype(np.int16).tobytes())
+                    started.set()
+        except Exception as e:
+            errors.append(f"Устройство вывода звука: {e}")
+            print("AUDIO:", e)
+        finally:
+            if self.proc is proc:
+                self.proc, self.title = None, None
+            proc.kill()
 
     def stop(self):
         p, self.proc, self.title = self.proc, None, None
@@ -76,7 +93,17 @@ def say(text):
         speaking.clear()
 
 
-def record_phrase(stop_flag, start_timeout=None, max_len=12):
+def record_while(is_down, max_len=30):
+    """Пишет микрофон, пока is_down() истинно. Возвращает PCM 16 кГц."""
+    chunks = []
+    with sd.RawInputStream(samplerate=16000, channels=1, dtype="int16", blocksize=1600) as mic:
+        while is_down() and len(chunks) < max_len * 10:
+            raw, _ = mic.read(1600)
+            chunks.append(bytes(raw))
+    return b"".join(chunks)
+
+
+def record_phrase(stop_flag, start_timeout=None, max_len=12, cancel=lambda: False):
     """Ждёт фразу и возвращает PCM 16 кГц (или None)."""
     rate, block = 16000, 1600
     noise, chunks, silence, started = 200.0, [], 0, False
@@ -87,7 +114,7 @@ def record_phrase(stop_flag, start_timeout=None, max_len=12):
             raw = bytes(raw)
             level = float(np.sqrt(np.mean(np.frombuffer(raw, np.int16).astype(np.float32) ** 2)))
             loud = level > max(350, noise * 2.5)
-            if speaking.is_set():
+            if speaking.is_set() or cancel():
                 return None
             if not started:
                 if loud:

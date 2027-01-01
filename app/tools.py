@@ -3,7 +3,7 @@ import base64, ctypes, difflib, io, json, os, subprocess, sys, time, uuid, webbr
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote_plus
-from core import memory, reminders
+from core import DATA, memory, reminders
 from audio import music, NOWIN
 
 WIN = sys.platform == "win32"
@@ -60,7 +60,7 @@ def open_app(name):
     saved = memory.d["apps"].get(key)
     if saved:
         _launch(saved)
-        return f"Запустила по памяти: {saved}"
+        return f"Запустил по памяти: {saved}"
     apps = installed_apps()
     low = {n.lower(): n for n in apps}
     hits = [low[key]] if key in low else [n for l, n in low.items() if key in l]
@@ -70,7 +70,7 @@ def open_app(name):
         _launch(apps[hits[0]])
         memory.d["apps"][key] = apps[hits[0]]
         memory.save()
-        return f"Запустила {hits[0]}"
+        return f"Запустил {hits[0]}"
     if hits:
         return "Нашлось несколько, уточни у пользователя и вызови снова с точным именем: " + ", ".join(hits[:8])
     return "Не найдено. Попробуй find_program или другое название (например, английское)."
@@ -88,8 +88,8 @@ def find_program(name):
                 if key in f.lower() and f.lower().endswith((".exe", ".lnk")):
                     out.append(os.path.join(folder, f))
             if len(out) >= 10 or time.time() > deadline:
-                return out or "Не успела найти"
-    return out or "Ничего не нашла"
+                return out or "Не успел найти"
+    return out or "Ничего не нашёл"
 
 
 def remember_app(alias, path):
@@ -100,7 +100,7 @@ def remember_app(alias, path):
             return "Пользователь не разрешил"
     memory.d["apps"][alias.strip().lower()] = path
     memory.save()
-    return "Запомнила"
+    return "Запомнил"
 
 
 def close_app(process_name):
@@ -109,7 +109,7 @@ def close_app(process_name):
     if not process_name.lower().endswith(".exe"):
         process_name += ".exe"
     r = subprocess.run(["taskkill", "/IM", process_name, "/F"], capture_output=True, creationflags=NOWIN)
-    return "Закрыла" if r.returncode == 0 else "Такой процесс не найден"
+    return "Закрыл" if r.returncode == 0 else "Такой процесс не найден"
 
 
 # ---------- интернет и YouTube ----------
@@ -119,7 +119,7 @@ def open_website(url):
     if not url.lower().startswith(("http://", "https://")):
         return "Открываю только http/https"
     webbrowser.open(url)
-    return "Открыла"
+    return "Открыл"
 
 
 def _ydl(**extra):
@@ -139,9 +139,26 @@ def _find_video(query, latest_from_channel=False):
 def play_in_background(query, latest_from_channel=False):
     v = _find_video(query, latest_from_channel)
     url = v.get("url") or v.get("webpage_url")
-    with _ydl(format="bestaudio/best") as y:
-        info = y.extract_info(url, download=False)
-    music.play(info["url"], info.get("http_headers"), info.get("title"))
+    fmt = "bestaudio[protocol^=http]/bestaudio/best"
+    try:
+        with _ydl(format=fmt) as y:
+            info = y.extract_info(url, download=False)
+        music.play(info["url"], info.get("http_headers"), info.get("title"))
+    except Exception as e:
+        # прямой поток не открылся: скачиваем во временный файл и играем его
+        print("stream:", e)
+        for old in DATA.glob("track.*"):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        with _ydl(format=fmt, outtmpl=str(DATA / "track.%(ext)s"), overwrites=True,
+                  max_filesize=200 * 1024 * 1024) as y:
+            info = y.extract_info(url, download=True)
+        files = [f for f in DATA.glob("track.*") if f.suffix != ".part"]
+        if not files:
+            raise RuntimeError("не удалось скачать звук (возможно, видео слишком длинное)")
+        music.play(str(files[0]), title=info.get("title"))
     return f"Играет в фоне: {info.get('title')}"
 
 
@@ -149,7 +166,7 @@ def open_youtube(query, latest_from_channel=False):
     v = _find_video(query, latest_from_channel)
     music.stop()
     webbrowser.open(v.get("url") or "https://youtube.com/results?search_query=" + quote_plus(query))
-    return f"Открыла на экране: {v.get('title')}"
+    return f"Открыл на экране: {v.get('title')}"
 
 
 def music_control(action, volume=None):
@@ -189,19 +206,19 @@ def list_reminders():
 def delete_reminder(id):
     reminders.d[:] = [r for r in reminders.d if r["id"] != id]
     reminders.save()
-    return "Удалила"
+    return "Удалил"
 
 
 def remember(fact):
     memory.d["facts"] = (memory.d["facts"] + [fact])[-200:]
     memory.save()
-    return "Запомнила"
+    return "Запомнил"
 
 
 def forget(text):
     memory.d["facts"] = [f for f in memory.d["facts"] if text.lower() not in f.lower()]
     memory.save()
-    return "Забыла"
+    return "Забыл"
 
 
 # ---------- экран, мышь, клавиатура ----------
@@ -225,7 +242,7 @@ def click(x, y, double=False):
     g = _gui()
     w, h = g.size()
     g.click(int(x / 1000 * w), int(y / 1000 * h), clicks=2 if double else 1, interval=0.1)
-    return "Кликнула"
+    return "Кликнул"
 
 
 def _terminal_active():
@@ -253,7 +270,7 @@ def type_text(text, press_enter=False):
     pyperclip.copy(old)
     if press_enter:
         g.press("enter")
-    return "Напечатала"
+    return "Напечатал"
 
 
 def press_keys(keys):
@@ -264,12 +281,12 @@ def press_keys(keys):
     if "enter" in parts and _terminal_active() and not confirm("Нажать Enter в командном окне?"):
         return "Пользователь отменил"
     _gui().hotkey(*parts)
-    return "Нажала"
+    return "Нажал"
 
 
 def wait(seconds):
     time.sleep(min(float(seconds), 30))
-    return "Подождала"
+    return "Подождал"
 
 
 def power(action):
@@ -283,6 +300,34 @@ def power(action):
         return "Пользователь отменил"
     subprocess.Popen(cmds[action], creationflags=NOWIN)
     return "Выполняю"
+
+
+# ---------- открыть и написать ----------
+def _window_title():
+    if not WIN:
+        return ""
+    u = ctypes.windll.user32
+    buf = ctypes.create_unicode_buffer(256)
+    u.GetWindowTextW(u.GetForegroundWindow(), buf, 256)
+    return buf.value
+
+
+def ask_chatgpt(text):
+    webbrowser.open("https://chatgpt.com/?q=" + quote_plus(text))
+    return "Открыл ChatGPT с этим текстом. Проверь look_at_screen, отправился ли он; если нет, нажми enter."
+
+
+def open_and_type(target, text, press_enter=False):
+    if "." in target and " " not in target:
+        opened = open_website(target)
+    else:
+        opened = open_app(target)
+        if not opened.startswith("Запустил"):
+            return opened
+    time.sleep(7)
+    typed = type_text(text, press_enter)
+    return (f"{opened}. {typed}. Активное окно: «{_window_title()}». Проверь look_at_screen, что текст в нужном поле; "
+            "если нет, кликни по полю и вызови type_text.")
 
 
 # ---------- описания для Gemini ----------
@@ -302,6 +347,8 @@ DECLARATIONS = [
     _d(find_program, "Найти exe/ярлык на дисках, если open_app не нашёл", ["name"], name=S),
     _d(remember_app, "Запомнить, где лежит программа (alias - как её называет пользователь)", ["alias", "path"], alias=S, path=S),
     _d(close_app, "Закрыть процесс", ["process_name"], process_name=S),
+    _d(ask_chatgpt, "Открыть ChatGPT и отправить ему текст", ["text"], text=S),
+    _d(open_and_type, "Открыть сайт или приложение и напечатать там текст. target - адрес сайта или название программы", ["target", "text"], target=S, text=S, press_enter=B),
     _d(open_website, "Открыть сайт на экране", ["url"], url=S),
     _d(play_in_background, "Музыка или видео с YouTube в фоне (только звук, без окон). latest_from_channel=true - последнее видео канала", ["query"], query=S, latest_from_channel=B),
     _d(open_youtube, "Открыть видео YouTube на экране (когда просят открыть/показать)", ["query"], query=S, latest_from_channel=B),
@@ -326,6 +373,9 @@ def run(name, args):
     if not fn:
         return f"Нет такой функции: {name}"
     try:
-        return fn(**(args or {}))
+        result = fn(**(args or {}))
     except Exception as e:
-        return f"Ошибка: {type(e).__name__}: {e}"
+        result = f"Ошибка: {type(e).__name__}: {e}"
+    if name != "look_at_screen":  # в журнал, чтобы было видно, что он делал на самом деле
+        print(f"{datetime.now():%H:%M:%S} {name}({args}) -> {str(result)[:400]}", flush=True)
+    return result

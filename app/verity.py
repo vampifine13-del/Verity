@@ -1,4 +1,4 @@
-"""Verity: окошко в правом верхнем углу. Запуск: Verity.exe"""
+"""Verity: смайлик в правом верхнем углу, панель слева. Запуск: Verity.exe"""
 import ctypes, os, queue, shutil, sys, threading, time, tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, simpledialog
@@ -14,9 +14,10 @@ import audio
 from brain import Brain
 from core import BASE, config, reminders
 
-BG, FG, ACCENT, KEY = "#15161c", "#f2f2f5", "#7c6cff", "#010203"
+YELLOW, LIGHT, INK, KEY = "#ffd71a", "#fff0a6", "#141414", "#010203"
+HOTKEY = 0x52  # клавиша R (в русской раскладке на ней «К»)
 IMAGE = BASE / "verity.png"
-brain, events, quit_flag, talk_now = Brain(), queue.Queue(), threading.Event(), threading.Event()
+brain, events, quit_flag, ptt_active = Brain(), queue.Queue(), threading.Event(), threading.Event()
 
 
 class App:
@@ -27,32 +28,35 @@ class App:
         r.configure(bg=KEY)
         if sys.platform == "win32":
             r.attributes("-transparentcolor", KEY)
-        x, y = config.d["pos"] or (r.winfo_screenwidth() - 300, 20)
-        x = max(0, min(x, r.winfo_screenwidth() - 100))
-        y = max(0, min(y, r.winfo_screenheight() - 100))
-        r.geometry(f"+{x}+{y}")
+        # запоминаем правый край: смайлик не прыгает, когда панель сворачивается
+        self.right, self.y = config.d["anchor"] or (r.winfo_screenwidth() - 20, 20)
+        self.right = max(150, min(self.right, r.winfo_screenwidth()))
+        self.y = max(0, min(self.y, r.winfo_screenheight() - 140))
 
         self.face = tk.Canvas(r, width=130, height=130, bg=KEY, highlightthickness=0)
-        self.face.pack(anchor="e", padx=75)
+        self.face.pack(side="right", anchor="n")
         self.draw_face()
-        self.panel = tk.Frame(r, bg=BG, padx=8, pady=8)
-        self.text = tk.Label(self.panel, text="Привет! Я Verity.", bg=BG, fg=FG, wraplength=250,
-                             justify="left", font=("Segoe UI", 10), width=32, anchor="w")
+        self.panel = tk.Frame(r, bg=YELLOW, padx=10, pady=10)
+        self.text = tk.Label(self.panel, text="Привет! Я Verity. Зажми R и говори.", bg=YELLOW, fg=INK,
+                             wraplength=240, justify="left", font=("Segoe UI", 10, "bold"), anchor="w")
         self.text.pack(fill="x")
-        row = tk.Frame(self.panel, bg=BG)
-        row.pack(fill="x", pady=(6, 0))
-        self.entry = tk.Entry(row, bg="#23242d", fg=FG, insertbackground=FG, relief="flat", width=22)
-        self.entry.pack(side="left", fill="x", expand=True, ipady=4)
+        self.entry = tk.Entry(self.panel, bg=LIGHT, fg=INK, insertbackground=INK, relief="flat",
+                              font=("Segoe UI", 10), width=36)
+        self.entry.pack(fill="x", pady=(8, 0), ipady=4)
         self.entry.bind("<Return>", self.send)
-        for label, cmd in (("🎤", talk_now.set), ("⚙", self.menu)):
-            tk.Button(row, text=label, command=cmd, bg=ACCENT, fg="white", relief="flat", width=2).pack(side="left", padx=(4, 0))
-        self.panel.pack()
+        self.panel.pack(side="right", anchor="n", padx=(0, 6), pady=(18, 0))
 
         self.face.bind("<ButtonPress-1>", self.press)
         self.face.bind("<B1-Motion>", self.drag)
         self.face.bind("<ButtonRelease-1>", self.release)
-        self.face.bind("<Button-3>", lambda e: self.menu())
+        for widget in (self.face, self.panel, self.text, self.entry):
+            widget.bind("<Button-3>", lambda e: self.menu())
+        self.place()
         r.after(100, self.poll)
+
+    def place(self):
+        self.root.update_idletasks()
+        self.root.geometry(f"+{self.right - self.root.winfo_reqwidth()}+{self.y}")
 
     def draw_face(self):
         c = self.face
@@ -76,20 +80,26 @@ class App:
         dx, dy = e.x_root - self.start[0], e.y_root - self.start[1]
         if abs(dx) + abs(dy) > 4:
             self.moved = True
-            self.root.geometry(f"+{self.start[2] + dx}+{self.start[3] + dy}")
+            x, self.y = self.start[2] + dx, self.start[3] + dy
+            self.right = x + self.root.winfo_width()
+            self.root.geometry(f"+{x}+{self.y}")
 
     def release(self, e):
         if self.moved:
-            config.d["pos"] = [self.root.winfo_x(), self.root.winfo_y()]
+            config.d["anchor"] = [self.right, self.y]
             config.save()
-        elif self.panel.winfo_ismapped():  # обычный клик сворачивает панель
+            return
+        if self.panel.winfo_ismapped():  # обычный клик сворачивает панель
             self.panel.pack_forget()
         else:
-            self.panel.pack()
+            self.panel.pack(side="right", anchor="n", padx=(0, 6), pady=(18, 0))
+        self.place()
 
     def show(self, text):
         self.text.config(text=text)
-        self.panel.pack()
+        if not self.panel.winfo_ismapped():
+            self.panel.pack(side="right", anchor="n", padx=(0, 6), pady=(18, 0))
+        self.place()
 
     def send(self, _=None):
         text = self.entry.get().strip()
@@ -101,7 +111,7 @@ class App:
         m = tk.Menu(self.root, tearoff=0)
         m.add_command(label="Вставить API-ключ Gemini", command=self.set_key)
         m.add_command(label="Выбрать картинку Verity (PNG)", command=self.pick_image)
-        for key, label in (("listen", "Слушать «Верити»"), ("speak", "Отвечать голосом")):
+        for key, label in (("wake", "Слушать без кнопки («Верити, ...»)"), ("speak", "Отвечать голосом")):
             mark = "✓ " if config.d[key] else "   "
             m.add_command(label=mark + label, command=lambda k=key: self.toggle(k))
         m.add_command(label="Остановить музыку", command=audio.music.stop)
@@ -146,21 +156,52 @@ def handle(text):
     threading.Thread(target=work, daemon=True).start()
 
 
+def key_down(code):
+    return sys.platform == "win32" and bool(ctypes.windll.user32.GetAsyncKeyState(code) & 0x8000)
+
+
+def hotkey_loop():
+    """Зажал R - говоришь, отпустил - Verity выполняет. Короткое нажатие (обычный набор) игнорируется."""
+    while not quit_flag.is_set():
+        time.sleep(0.03)
+        if not key_down(HOTKEY) or key_down(0x11) or key_down(0x12):  # не Ctrl+R и не Alt+R
+            continue
+        began = time.time()
+        while key_down(HOTKEY) and time.time() - began < 0.35:
+            time.sleep(0.02)
+        if not key_down(HOTKEY):
+            continue
+        try:
+            ptt_active.set()
+            audio.voice.stop()
+            audio.music.duck = True
+            events.put("Слушаю… (отпусти R, когда договоришь)")
+            pcm = audio.record_while(lambda: key_down(HOTKEY))
+            events.put("Распознаю…")
+            said = audio.recognize(pcm) if len(pcm) > 8000 else ""
+            if said:
+                handle(said)
+            else:
+                events.put("Не расслышал. Держи R, пока говоришь.")
+        except Exception as e:
+            events.put(f"Микрофон/распознавание: {e}")
+            print("MIC:", e, flush=True)
+        finally:
+            ptt_active.clear()
+            audio.music.duck = False
+            while key_down(HOTKEY):
+                time.sleep(0.05)
+
+
 def listen_loop():
-    """«Верити, ...» голосом или кнопка с микрофоном."""
+    """Режим без кнопки: «Верити, ...». Включается в меню."""
     awaiting = 0
     while not quit_flag.is_set():
         try:
-            forced = talk_now.is_set()
-            if audio.speaking.is_set() or not (config.d["listen"] or forced):
+            if audio.speaking.is_set() or ptt_active.is_set() or not config.d["wake"]:
                 time.sleep(0.2)
                 continue
-            if forced:
-                talk_now.clear()
-                audio.music.duck = True
-                events.put("Слушаю…")
-            pcm = audio.record_phrase(quit_flag, start_timeout=6 if forced else 3)
-            audio.music.duck = False
+            pcm = audio.record_phrase(quit_flag, start_timeout=3, cancel=ptt_active.is_set)
             if not pcm:
                 continue
             said = audio.recognize(pcm)
@@ -173,7 +214,7 @@ def listen_loop():
                 else:
                     awaiting = time.time() + 8
                     events.put("Да?")
-            elif said and (forced or time.time() < awaiting):
+            elif said and time.time() < awaiting:
                 awaiting = 0
                 handle(said)
         except Exception as e:
@@ -203,8 +244,9 @@ if __name__ == "__main__":
         ctypes.windll.kernel32.CreateMutexW(None, False, "VerityAssistant")
         if ctypes.windll.kernel32.GetLastError() == 183:
             sys.exit()  # уже запущена
-        sys.stdout = sys.stderr = open(BASE / "data" / "log.txt", "a", encoding="utf-8")
+        sys.stdout = sys.stderr = open(BASE / "data" / "log.txt", "a", encoding="utf-8", buffering=1)
     app = App()
+    threading.Thread(target=hotkey_loop, daemon=True).start()
     threading.Thread(target=listen_loop, daemon=True).start()
     threading.Thread(target=reminder_loop, daemon=True).start()
     app.root.mainloop()
