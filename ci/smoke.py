@@ -26,6 +26,18 @@ for _ in range(2):  # свернуть и развернуть: правый к�
     app.release(None)
     app.root.update()
     assert abs(app.root.winfo_x() + app.root.winfo_width() - app.right) <= 2, "смайлик уехал"
+app.set_key()
+app.root.update()
+app.root.clipboard_clear()
+app.root.clipboard_append("test-key-123")
+app.paste_key()
+assert app.key_entry.get() == "test-key-123", "кнопка вставки"
+app.key_entry.delete(0, "end")
+event = type("E", (), {"keycode": 86, "widget": app.key_entry})()
+assert verity.ctrl_keys(event) == "break"
+app.root.update()
+assert app.key_entry.get() == "test-key-123", "Ctrl+V"
+app.key_window.destroy()
 app.root.destroy()
 assert verity.key_down(verity.HOTKEY) is False
 

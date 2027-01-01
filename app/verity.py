@@ -1,7 +1,7 @@
 """Verity: смайлик в правом верхнем углу, панель слева. Запуск: Verity.exe"""
 import ctypes, os, queue, shutil, sys, threading, time, tkinter as tk
 from datetime import datetime
-from tkinter import filedialog, simpledialog
+from tkinter import filedialog
 from pathlib import Path
 
 # модули программы и deno (нужен yt-dlp)
@@ -15,9 +15,21 @@ from brain import Brain
 from core import BASE, config, reminders
 
 YELLOW, LIGHT, INK, KEY = "#ffd71a", "#fff0a6", "#141414", "#010203"
+SIZE = 260  # размер смайлика в пикселях
 HOTKEY = 0x52  # клавиша R (в русской раскладке на ней «К»)
 IMAGE = BASE / "verity.png"
 brain, events, quit_flag, ptt_active = Brain(), queue.Queue(), threading.Event(), threading.Event()
+
+
+def ctrl_keys(e):
+    """Tk узнаёт Ctrl+V только в английской раскладке, поэтому смотрим на код клавиши."""
+    action = {86: "<<Paste>>", 67: "<<Copy>>", 88: "<<Cut>>"}.get(e.keycode)
+    if action:
+        e.widget.event_generate(action)
+        return "break"
+    if e.keycode == 65:
+        e.widget.select_range(0, "end")
+        return "break"
 
 
 class App:
@@ -30,21 +42,22 @@ class App:
             r.attributes("-transparentcolor", KEY)
         # запоминаем правый край: смайлик не прыгает, когда панель сворачивается
         self.right, self.y = config.d["anchor"] or (r.winfo_screenwidth() - 20, 20)
-        self.right = max(150, min(self.right, r.winfo_screenwidth()))
-        self.y = max(0, min(self.y, r.winfo_screenheight() - 140))
+        r.bind_class("Entry", "<Control-KeyPress>", ctrl_keys)  # Ctrl+V и в русской раскладке
+        self.right = max(SIZE + 20, min(self.right, r.winfo_screenwidth()))
+        self.y = max(0, min(self.y, r.winfo_screenheight() - SIZE - 10))
 
-        self.face = tk.Canvas(r, width=130, height=130, bg=KEY, highlightthickness=0)
+        self.face = tk.Canvas(r, width=SIZE, height=SIZE, bg=KEY, highlightthickness=0)
         self.face.pack(side="right", anchor="n")
         self.draw_face()
         self.panel = tk.Frame(r, bg=YELLOW, padx=10, pady=10)
         self.text = tk.Label(self.panel, text="Привет! Я Verity. Зажми R и говори.", bg=YELLOW, fg=INK,
-                             wraplength=240, justify="left", font=("Segoe UI", 10, "bold"), anchor="w")
+                             wraplength=360, justify="left", font=("Segoe UI", 14, "bold"), anchor="w")
         self.text.pack(fill="x")
         self.entry = tk.Entry(self.panel, bg=LIGHT, fg=INK, insertbackground=INK, relief="flat",
-                              font=("Segoe UI", 10), width=36)
+                              font=("Segoe UI", 14), width=34)
         self.entry.pack(fill="x", pady=(8, 0), ipady=4)
         self.entry.bind("<Return>", self.send)
-        self.panel.pack(side="right", anchor="n", padx=(0, 6), pady=(18, 0))
+        self.panel.pack(side="right", anchor="n", padx=(0, 6), pady=(SIZE // 7, 0))
 
         self.face.bind("<ButtonPress-1>", self.press)
         self.face.bind("<B1-Motion>", self.drag)
@@ -63,14 +76,14 @@ class App:
         c.delete("all")
         if IMAGE.exists():
             img = Image.open(IMAGE).convert("RGBA")
-            img.thumbnail((126, 126))
+            img.thumbnail((SIZE - 8, SIZE - 8))
             # полупрозрачные края делаем чёткими, чтобы не было каймы
             img.putalpha(img.getchannel("A").point(lambda a: 255 if a > 128 else 0))
             self.photo = ImageTk.PhotoImage(img)
-            c.create_image(65, 65, image=self.photo)
+            c.create_image(SIZE // 2, SIZE // 2, image=self.photo)
         else:  # временный значок, пока нет своей картинки
-            c.create_oval(10, 10, 120, 120, fill=BG, outline=ACCENT, width=6)
-            c.create_text(65, 65, text="V", fill=FG, font=("Segoe UI", 40, "bold"))
+            c.create_oval(10, 10, SIZE - 10, SIZE - 10, fill=YELLOW, outline="")
+            c.create_text(SIZE // 2, SIZE // 2, text="V", fill=INK, font=("Segoe UI", 80, "bold"))
 
     def press(self, e):
         self.start = (e.x_root, e.y_root, self.root.winfo_x(), self.root.winfo_y())
@@ -92,13 +105,13 @@ class App:
         if self.panel.winfo_ismapped():  # обычный клик сворачивает панель
             self.panel.pack_forget()
         else:
-            self.panel.pack(side="right", anchor="n", padx=(0, 6), pady=(18, 0))
+            self.panel.pack(side="right", anchor="n", padx=(0, 6), pady=(SIZE // 7, 0))
         self.place()
 
     def show(self, text):
         self.text.config(text=text)
         if not self.panel.winfo_ismapped():
-            self.panel.pack(side="right", anchor="n", padx=(0, 6), pady=(18, 0))
+            self.panel.pack(side="right", anchor="n", padx=(0, 6), pady=(SIZE // 7, 0))
         self.place()
 
     def send(self, _=None):
@@ -124,11 +137,50 @@ class App:
         config.save()
 
     def set_key(self):
-        k = simpledialog.askstring("Verity", "API-ключ из aistudio.google.com:", show="*", parent=self.root)
-        if k:
-            config.d["api_key"] = k.strip()
+        """Большое окно для ключа: Ctrl+V или кнопка «Вставить»."""
+        w = tk.Toplevel(self.root, bg=YELLOW, padx=20, pady=20)
+        w.title("Verity: API-ключ Gemini")
+        w.attributes("-topmost", True)
+        w.resizable(False, False)
+        tk.Label(w, text="Вставь ключ из aistudio.google.com", bg=YELLOW, fg=INK,
+                 font=("Segoe UI", 14, "bold")).pack(anchor="w")
+        entry = tk.Entry(w, show="•", width=44, bg=LIGHT, fg=INK, insertbackground=INK, relief="flat",
+                         font=("Segoe UI", 16))
+        entry.pack(fill="x", pady=12, ipady=8)
+        status = tk.Label(w, text="", bg=YELLOW, fg=INK, font=("Segoe UI", 11))
+
+        def paste():
+            try:
+                text = w.clipboard_get().strip()
+            except tk.TclError:
+                status.config(text="В буфере пусто. Сначала скопируй ключ.")
+                return
+            entry.delete(0, "end")
+            entry.insert(0, text)
+            status.config(text=f"Вставлено символов: {len(text)}")
+
+        def save(_=None):
+            key = entry.get().strip()
+            if not key:
+                status.config(text="Поле пустое.")
+                return
+            config.d["api_key"] = key
             config.save()
+            w.destroy()
             self.show("Ключ сохранён. Скажи что-нибудь!")
+
+        row = tk.Frame(w, bg=YELLOW)
+        row.pack(fill="x")
+        for label, cmd, side in (("Вставить", paste, "left"), ("Сохранить", save, "right")):
+            tk.Button(row, text=label, command=cmd, bg=INK, fg=YELLOW, relief="flat", padx=20, pady=6,
+                      font=("Segoe UI", 13, "bold")).pack(side=side)
+        status.pack(anchor="w", pady=(10, 0))
+        entry.bind("<Return>", save)
+        w.update_idletasks()
+        w.geometry(f"+{(w.winfo_screenwidth() - w.winfo_reqwidth()) // 2}+{w.winfo_screenheight() // 3}")
+        w.focus_force()
+        entry.focus_set()
+        self.key_window, self.key_entry, self.paste_key = w, entry, paste
 
     def pick_image(self):
         path = filedialog.askopenfilename(filetypes=[("Картинки", "*.png *.jpg *.jpeg *.webp")])
