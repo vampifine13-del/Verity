@@ -2,22 +2,13 @@
 # Собирает папку dist/Verity для Windows (запускается на Linux).
 set -euo pipefail
 ROOT="$PWD"; W="$ROOT/.build"; OUT="$ROOT/dist/Verity"
-rm -rf "$W" "$ROOT/dist"; mkdir -p "$W/mm" "$W/wh" "$OUT"
+rm -rf "$W" "$ROOT/dist"; mkdir -p "$W/wh" "$OUT"
 
-# 1. Python с tkinter для Windows из conda-forge
-B=https://conda.anaconda.org/conda-forge
-curl -fsSL "$B/linux-64/current_repodata.json" -o "$W/rd.json"
-PKG=$(python3 - "$W/rd.json" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-p = {**d.get("packages", {}), **d.get("packages.conda", {})}
-print(max((v.get("timestamp", 0), k) for k, v in p.items()
-          if v["name"] == "micromamba" and k.endswith(".tar.bz2"))[1])
-PY
-)
-curl -fsSL "$B/linux-64/$PKG" | tar xj -C "$W/mm"
-"$W/mm/bin/micromamba" create -y -q --platform win-64 -r "$W/root" -p "$OUT/runtime" \
-  -c conda-forge --override-channels python=3.12 tk ca-certificates
+# 1. переносимый Python для Windows (с tkinter) из python-build-standalone
+gh release download -R astral-sh/python-build-standalone -D "$W" \
+  -p 'cpython-3.12.*-x86_64-pc-windows-msvc-install_only_stripped.tar.gz'
+tar xzf "$W"/cpython-*.tar.gz -C "$W"
+mv "$W/python" "$OUT/runtime"
 
 # 2. библиотеки для Windows
 python3 -m pip wheel -q --no-deps -w "$W/wh" -r requirements-src.txt
@@ -27,7 +18,7 @@ python3 -m pip install -q --no-deps --target "$OUT/lib" --platform win_amd64 --p
 # 3. программа
 cp -r app "$OUT/app"
 cp "ПРОЧТИ.txt" "$OUT/"
-(cd "$OUT/runtime" && rm -rf conda-meta include Library/include libs Tools Lib/test Lib/idlelib Lib/ensurepip Library/lib/*.lib)
+(cd "$OUT/runtime" && rm -rf include libs Lib/test Lib/idlelib Lib/ensurepip)
 mkdir -p "$OUT/runtime/Lib/site-packages"
 printf '../../../lib\n' > "$OUT/runtime/Lib/site-packages/verity.pth"
 find "$OUT" -name __pycache__ -type d -prune -exec rm -rf {} +
