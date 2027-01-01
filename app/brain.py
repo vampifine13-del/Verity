@@ -1,5 +1,6 @@
 """Разговор с Gemini: модель сама выбирает, какие функции вызвать."""
 import threading
+import time
 from datetime import datetime
 import requests
 import tools
@@ -19,10 +20,15 @@ SYSTEM = """Ты Verity, дружелюбный голосовой помощн�
 Писать в поиск и в чат-боты можно по просьбе пользователя. Перед отправкой сообщения человеку, покупкой или удалением вызови confirm_action и действуй только после разрешения. Пароли и данные карт не вводи."""
 
 
+# после этих действий второй запрос к модели не нужен: сразу говорим результат
+QUICK = {"play_in_background", "open_youtube", "music_control", "add_reminder", "delete_reminder"}
+
+
 class Brain:
     def __init__(self):
         self.history = []
         self.lock = threading.Lock()
+        self.limited = {}  # модель -> до какого времени у неё кончился лимит
 
     def _system(self):
         facts = "\n".join(memory.d["facts"]) or "пока ничего"
@@ -30,13 +36,25 @@ class Brain:
         return (f"{SYSTEM}\nСейчас: {datetime.now():%Y-%m-%d %H:%M, %A}.\n"
                 f"Что известно о пользователе:\n{facts}\nЗапомненные программы: {apps}")
 
-    def _call(self):
-        body = {"systemInstruction": {"parts": [{"text": self._system()}]},
+    def _call(self, control=False):
+        body = {"generationConfig": {"thinkingConfig": {"thinkingLevel": "low"}},
+                "systemInstruction": {"parts": [{"text": self._system()}]},
                 "contents": self.history,
                 "tools": [{"functionDeclarations": tools.DECLARATIONS}]}
         error = "нет моделей"
-        for model in config.d["models"]:
+        # обычные просьбы - самой быстрой моделью, управление по экрану - более умной
+        fast = sorted(config.d["models"], key=lambda m: "lite" not in m)
+        order = config.d["models"] if control else fast
+        free = [m for m in order if self.limited.get(m, 0) < time.time()]
+        for model in free or order:
+            began = time.time()
             r = self._post(model, body)
+            if r.status_code == 400 and "thinking" in r.text.lower():
+                body.pop("generationConfig", None)
+                r = self._post(model, body)
+            print(f"{model}: {r.status_code} за {time.time() - began:.1f} с", flush=True)
+            if r.status_code == 429:
+                self.limited[model] = time.time() + 60
             if r.status_code == 400 and "signature" in r.text.lower():  # история от другой модели
                 for turn in self.history:
                     for part in turn.get("parts", []):
@@ -69,10 +87,12 @@ class Brain:
             tools.stop.clear()
             self.history.append({"role": "user", "parts": [{"text": text}]})
             try:
+                control = False
+                quick_ok = not any(w in f" {text.lower()} " for w in (" и ", " потом ", " затем "))
                 for _ in range(30):
                     if tools.stop.is_set():
                         break
-                    content = self._call()["candidates"][0]["content"]
+                    content = self._call(control)["candidates"][0]["content"]
                     self.history.append(content)
                     calls = [p["functionCall"] for p in content.get("parts", []) if "functionCall" in p]
                     if not calls:
@@ -80,18 +100,26 @@ class Brain:
                                           if "text" in p and not p.get("thought"))
                         self._trim()
                         return answer.strip() or "Готово."
-                    parts, images = [], []
+                    parts, images, said = [], [], []
                     for c in calls:
                         result = tools.run(c["name"], c.get("args"))
                         if isinstance(result, dict) and "_image" in result:
                             images.append({"inlineData": {"mimeType": "image/jpeg", "data": result.pop("_image")}})
+                        said.append(str(result))
                         resp = {"name": c["name"], "response": {"result": result}}
                         if "id" in c:
                             resp["id"] = c["id"]
                         parts.append({"functionResponse": resp})
+                    control = control or bool(images)
                     if images:  # храним только свежий снимок экрана
                         self._drop_images()
                     self.history.append({"role": "user", "parts": parts + images[-1:]})
+                    good = ("Играет", "Открыл на экране", "Напомню", "Готово", "Удалил")
+                    if quick_ok and all(c["name"] in QUICK for c in calls) and all(s.startswith(good) for s in said):
+                        answer = ". ".join(said)
+                        self.history.append({"role": "model", "parts": [{"text": answer}]})
+                        self._trim()
+                        return answer
                 del self.history[start:]
                 return "Остановился." if tools.stop.is_set() else "Слишком много шагов, остановился."
             except Exception as e:

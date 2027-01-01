@@ -59,6 +59,22 @@ requests.post = fake_post
 assert brain.Brain().ask("прокрути вниз") == "Готово."
 assert "inlineData" in sent[1] and "Прокрутил" in sent[1], "нет снимка экрана после действия"
 print("управление и снимок экрана работают")
+verity.toggle_mic()
+app.poll()
+app.root.update()
+assert verity.mic_on.is_set() and app.mic_label.winfo_ismapped(), "микрофон не включился"
+assert verity.command_from("открой блокнот") == "открой блокнот"
+verity.toggle_mic()
+app.poll()
+app.root.update()
+assert not verity.mic_on.is_set() and not app.mic_label.winfo_ismapped()
+assert verity.command_from("открой блокнот") is None
+
+# простая команда должна стоить один запрос
+sent.clear()
+replies.append({"functionCall": {"name": "add_reminder", "args": {"text": "чай", "in_minutes": 60}}})
+assert brain.Brain().ask("напомни про чай через час").startswith("Напомню") and len(sent) == 1
+print("микрофон и быстрые команды работают")
 app.root.destroy()
 assert verity.key_down(verity.HOTKEY) is False
 

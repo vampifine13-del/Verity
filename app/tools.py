@@ -137,12 +137,17 @@ def _find_video(query, latest_from_channel=False):
 
 
 def play_in_background(query, latest_from_channel=False):
-    v = _find_video(query, latest_from_channel)
-    url = v.get("url") or v.get("webpage_url")
     fmt = "bestaudio[protocol^=http]/bestaudio/best"
+    url = None
     try:
-        with _ydl(format=fmt) as y:
-            info = y.extract_info(url, download=False)
+        if latest_from_channel:
+            v = _find_video(query, True)
+            url = v.get("url") or v.get("webpage_url")
+        with _ydl(format=fmt) as y:  # поиск и ссылка на звук за один заход
+            info = y.extract_info(url or f"ytsearch1:{query}", download=False)
+        if "entries" in info:
+            info = info["entries"][0]
+        url = info.get("webpage_url") or url
         music.play(info["url"], info.get("http_headers"), info.get("title"))
     except Exception as e:
         # прямой поток не открылся: скачиваем во временный файл и играем его
@@ -154,7 +159,9 @@ def play_in_background(query, latest_from_channel=False):
                 pass
         with _ydl(format=fmt, outtmpl=str(DATA / "track.%(ext)s"), overwrites=True,
                   max_filesize=200 * 1024 * 1024) as y:
-            info = y.extract_info(url, download=True)
+            info = y.extract_info(url or f"ytsearch1:{query}", download=True)
+        if "entries" in info:
+            info = info["entries"][0]
         files = [f for f in DATA.glob("track.*") if f.suffix != ".part"]
         if not files:
             raise RuntimeError("не удалось скачать звук (возможно, видео слишком длинное)")
@@ -231,9 +238,9 @@ def _gui():
 def look_at_screen():
     from PIL import ImageGrab
     img = ImageGrab.grab()
-    img.thumbnail((1600, 1600))
+    img.thumbnail((1280, 1280))
     buf = io.BytesIO()
-    img.convert("RGB").save(buf, "JPEG", quality=75)
+    img.convert("RGB").save(buf, "JPEG", quality=65)
     return {"_image": base64.b64encode(buf.getvalue()).decode(),
             "note": "Скриншот приложен. Координаты для click: от 0 до 1000."}
 
@@ -419,8 +426,8 @@ DECLARATIONS = [
 
 
 # после этих действий модель сразу получает снимок экрана (и сколько секунд перед ним ждать)
-SEE_AFTER = {"click": 1.5, "type_text": 1.5, "press_keys": 1.5, "scroll": 1, "focus_window": 1,
-             "open_app": 4, "open_website": 4, "open_and_type": 2, "ask_chatgpt": 3, "open_roblox": 5}
+SEE_AFTER = {"click": 0.7, "type_text": 0.7, "press_keys": 0.7, "scroll": 0.4, "focus_window": 0.5,
+             "open_app": 2.5, "open_website": 2.5, "open_and_type": 1, "ask_chatgpt": 2, "open_roblox": 3}
 CONTROL = set(SEE_AFTER) | {"look_at_screen"}
 stop = threading.Event()  # пользователь просит остановиться
 on_control = lambda: None  # окно Verity прячется, чтобы не мешать кликам

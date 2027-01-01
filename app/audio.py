@@ -93,16 +93,6 @@ def say(text):
         speaking.clear()
 
 
-def record_while(is_down, max_len=30):
-    """Пишет микрофон, пока is_down() истинно. Возвращает PCM 16 кГц."""
-    chunks = []
-    with sd.RawInputStream(samplerate=16000, channels=1, dtype="int16", blocksize=1600) as mic:
-        while is_down() and len(chunks) < max_len * 10:
-            raw, _ = mic.read(1600)
-            chunks.append(bytes(raw))
-    return b"".join(chunks)
-
-
 def record_phrase(stop_flag, start_timeout=None, max_len=12, cancel=lambda: False):
     """Ждёт фразу и возвращает PCM 16 кГц (или None)."""
     rate, block = 16000, 1600
@@ -113,7 +103,7 @@ def record_phrase(stop_flag, start_timeout=None, max_len=12, cancel=lambda: Fals
             raw, _ = mic.read(block)
             raw = bytes(raw)
             level = float(np.sqrt(np.mean(np.frombuffer(raw, np.int16).astype(np.float32) ** 2)))
-            loud = level > max(350, noise * 2.5)
+            loud = level > max(300, noise * 2.5)
             if speaking.is_set() or cancel():
                 return None
             if not started:
@@ -122,13 +112,13 @@ def record_phrase(stop_flag, start_timeout=None, max_len=12, cancel=lambda: Fals
                     chunks.append(raw)
                 else:
                     noise = 0.95 * noise + 0.05 * level
-                    chunks = [raw]
+                    chunks = (chunks + [raw])[-3:]
                     if start_timeout and time.time() - begin > start_timeout:
                         return None
             else:
                 chunks.append(raw)
                 silence = 0 if loud else silence + 1
-                if silence >= 9 or len(chunks) >= max_len * 10:
+                if silence >= 7 or len(chunks) >= max_len * 10:
                     return b"".join(chunks)
     return None
 

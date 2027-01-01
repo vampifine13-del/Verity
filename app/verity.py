@@ -19,7 +19,8 @@ YELLOW, LIGHT, INK, KEY = "#ffd71a", "#fff0a6", "#141414", "#010203"
 SIZE = 190  # размер смайлика в пикселях
 HOTKEY = 0x52  # клавиша R (в русской раскладке на ней «К»)
 IMAGE = BASE / "verity.png"
-brain, events, quit_flag, ptt_active = Brain(), queue.Queue(), threading.Event(), threading.Event()
+brain, events, quit_flag, mic_on = Brain(), queue.Queue(), threading.Event(), threading.Event()
+busy = threading.Semaphore(1)  # занят, пока выполняет прошлую просьбу
 
 
 def ctrl_keys(e):
@@ -51,13 +52,15 @@ class App:
         self.face.pack(side="right", anchor="n")
         self.draw_face()
         self.panel = tk.Frame(r, bg=YELLOW, padx=10, pady=10)
-        self.text = tk.Label(self.panel, text="Привет! Я Verity. Зажми R и говори.", bg=YELLOW, fg=INK,
+        self.text = tk.Label(self.panel, text="Привет! Я Verity. Подержи R, чтобы включить микрофон.", bg=YELLOW, fg=INK,
                              wraplength=300, justify="left", font=("Segoe UI", 12, "bold"), anchor="w")
         self.text.pack(fill="x")
         self.entry = tk.Entry(self.panel, bg=LIGHT, fg=INK, insertbackground=INK, relief="flat",
                               font=("Segoe UI", 12), width=32)
         self.entry.pack(fill="x", pady=(8, 0), ipady=4)
         self.entry.bind("<Return>", self.send)
+        self.mic_label = tk.Label(self.panel, text="● Микрофон включён (R - выключить)", bg=INK, fg=YELLOW,
+                                  font=("Segoe UI", 10, "bold"), pady=3)
         self.panel.pack(side="right", anchor="n", padx=(0, 6), pady=(SIZE // 7, 0))
 
         self.face.bind("<ButtonPress-1>", self.press)
@@ -193,10 +196,20 @@ class App:
         """Прозрачное окно не попадает на снимки и пропускает клики."""
         self.root.attributes("-alpha", 0.0 if on else 1.0)
 
+    def mic(self, on):
+        if on:
+            self.mic_label.pack(fill="x", pady=(8, 0))
+            self.show("Слушаю. Говори.")
+        else:
+            self.mic_label.pack_forget()
+            self.show("Микрофон выключен.")
+
     def poll(self):
         while not events.empty():
             event = events.get()
-            if isinstance(event, bool):
+            if isinstance(event, tuple):
+                self.mic(event[1])
+            elif isinstance(event, bool):
                 self.ghost(event)
             else:
                 self.show(event)
@@ -210,13 +223,14 @@ class App:
 
 def handle(text):
     def work():
-        events.put("Думаю…")
-        try:
-            answer = brain.ask(text)
-        finally:
-            events.put(False)  # снова показать Verity
-        events.put(answer)
-        audio.say(answer)
+        with busy:
+            events.put("Думаю… " + f"«{text[:80]}»")
+            try:
+                answer = brain.ask(text)
+            finally:
+                events.put(False)  # снова показать Verity
+            events.put(answer)
+            audio.say(answer)
     threading.Thread(target=work, daemon=True).start()
 
 
@@ -244,65 +258,76 @@ def escape_loop():
                 time.sleep(0.1)
 
 
+def toggle_mic():
+    if mic_on.is_set():
+        mic_on.clear()
+    else:
+        audio.voice.stop()
+        mic_on.set()
+    events.put(("mic", mic_on.is_set()))
+    if sys.platform == "win32":
+        import winsound
+        threading.Thread(target=winsound.Beep, args=(880 if mic_on.is_set() else 440, 120), daemon=True).start()
+
+
 def hotkey_loop():
-    """Зажал R - говоришь, отпустил - Verity выполняет. Короткое нажатие (обычный набор) игнорируется."""
+    """Подержал R полсекунды - микрофон включён, ещё раз - выключен. Обычный набор текста не мешает."""
     while not quit_flag.is_set():
         time.sleep(0.03)
         if not key_down(HOTKEY) or key_down(0x11) or key_down(0x12):  # не Ctrl+R и не Alt+R
             continue
         began = time.time()
-        while key_down(HOTKEY) and time.time() - began < 0.35:
+        while key_down(HOTKEY) and time.time() - began < 0.4:
             time.sleep(0.02)
         if not key_down(HOTKEY):
             continue
-        try:
-            ptt_active.set()
-            audio.voice.stop()
-            audio.music.duck = True
-            events.put("Слушаю… (отпусти R, когда договоришь)")
-            pcm = audio.record_while(lambda: key_down(HOTKEY))
-            events.put("Распознаю…")
-            said = audio.recognize(pcm) if len(pcm) > 8000 else ""
-            if said:
-                handle(said)
-            else:
-                events.put("Не расслышал. Держи R, пока говоришь.")
-        except Exception as e:
-            events.put(f"Микрофон/распознавание: {e}")
-            print("MIC:", e, flush=True)
-        finally:
-            ptt_active.clear()
-            audio.music.duck = False
-            while key_down(HOTKEY):
-                time.sleep(0.05)
+        toggle_mic()
+        while key_down(HOTKEY):
+            time.sleep(0.05)
+
+
+def command_from(said):
+    """Что из услышанного выполнять (или None)."""
+    low = said.lower()
+    wake = next((w for w in ("верити", "верите", "вэрити", "verity") if w in low), None)
+    if wake:
+        return said[low.index(wake) + len(wake):].strip(" ,.!")
+    if not mic_on.is_set():
+        return None
+    # пока играет музыка, в микрофон попадают слова песни: без имени только короткие команды
+    if audio.music.title and not low.startswith(("стоп", "пауза", "тише", "громче", "выключи", "останови", "продолжи")):
+        return None
+    return said
 
 
 def listen_loop():
-    """Режим без кнопки: «Верити, ...». Включается в меню."""
     awaiting = 0
     while not quit_flag.is_set():
         try:
-            if audio.speaking.is_set() or ptt_active.is_set() or not config.d["wake"]:
-                time.sleep(0.2)
+            on = mic_on.is_set()
+            if audio.speaking.is_set() or not (on or config.d["wake"]) or not busy.acquire(blocking=False):
+                time.sleep(0.1)
                 continue
-            pcm = audio.record_phrase(quit_flag, start_timeout=3, cancel=ptt_active.is_set)
+            busy.release()
+            pcm = audio.record_phrase(quit_flag, start_timeout=5, cancel=lambda: mic_on.is_set() != on)
             if not pcm:
                 continue
             said = audio.recognize(pcm)
-            low = said.lower()
-            wake = next((w for w in ("верити", "верите", "вэрити", "verity") if w in low), None)
-            if wake:
-                command = said[low.index(wake) + len(wake):].strip(" ,.!")
-                if command:
-                    handle(command)
-                else:
-                    awaiting = time.time() + 8
-                    events.put("Да?")
-            elif said and time.time() < awaiting:
+            if not said:
+                continue
+            command = command_from(said)
+            if command is None and time.time() < awaiting:
+                command = said
+            if command:
                 awaiting = 0
-                handle(said)
+                handle(command)
+                time.sleep(0.3)
+            elif command == "":
+                awaiting = time.time() + 8
+                events.put("Да?")
         except Exception as e:
             events.put(f"Микрофон/распознавание: {e}")
+            print("MIC:", e, flush=True)
             time.sleep(5)
 
 
