@@ -69,6 +69,7 @@ assert seen_away and on_screen(), "окно не отъехало или не в
 
 # после обычной просьбы смайлик остаётся на экране
 import brain as _brain
+verity.APP = app
 verity.brain.ask = lambda text: "Сделал."
 verity.audio.say = lambda text: None
 verity.handle("открой блокнот")
@@ -82,6 +83,7 @@ print("смайлик не пропадает")
 
 # цикл управления с поддельным Gemini: действие -> снимок экрана -> ответ
 import json, brain, tools, requests
+import audio as audio_module
 from core import config
 config.d["api_key"] = "x"
 sent = []
@@ -113,6 +115,39 @@ sent.clear()
 replies.append({"functionCall": {"name": "add_reminder", "args": {"text": "чай", "in_minutes": 60}}})
 assert brain.Brain().ask("напомни про чай через час").startswith("Напомню") and len(sent) == 1
 print("микрофон и быстрые команды работают")
+# конец фразы находится и в тишине, и при постоянном шуме
+for noise in (30, 900):
+    d = audio_module.Detector()
+    levels = [noise] * 10 + [noise * 2 + 3000] * 15 + [noise] * 30
+    seen = []
+    def blocks():
+        for i, level in enumerate(levels):
+            seen.append(i)
+            yield b"x", level
+    assert d.phrase(blocks()), noise
+    assert seen[-1] < 35, ("фраза не закончилась вовремя", noise, seen[-1])
+
+verity.toggle_mic()
+verity.show_level(2000, 500, True)
+for _ in range(3):
+    app.poll()
+assert "Слышу тебя" in app.mic_label.cget("text")
+verity.toggle_mic()
+app.poll()
+
+# долгий запрос: виден счётчик секунд
+app.started("открой блокнот")
+app.working -= 12
+app.poll()
+assert "Думаю… 12 с" in app.text.cget("text") and "Esc" in app.text.cget("text")
+app.answered("Готово.")
+
+# Gemini молчит: не висим, а говорим об этом
+def silent(*a, **kw):
+    raise requests.Timeout()
+requests.post = silent
+assert "не отвечает" in brain.Brain().ask("привет")
+print("статус микрофона и защита от зависаний работают")
 app.root.destroy()
 assert verity.key_down(verity.HOTKEY) is False
 

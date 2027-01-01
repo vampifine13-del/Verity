@@ -38,8 +38,7 @@ class Brain:
                 f"Что известно о пользователе:\n{facts}\nЗапомненные программы: {apps}")
 
     def _call(self, control=False):
-        body = {"generationConfig": {"thinkingConfig": {"thinkingLevel": "low"}},
-                "systemInstruction": {"parts": [{"text": self._system()}]},
+        body = {"systemInstruction": {"parts": [{"text": self._system()}]},
                 "contents": self.history,
                 "tools": [{"functionDeclarations": tools.DECLARATIONS}]}
         error = "нет моделей"
@@ -49,7 +48,14 @@ class Brain:
         free = [m for m in order if self.limited.get(m, 0) < time.time()]
         for model in free or order:
             began = time.time()
-            r = self._post(model, body)
+            body["generationConfig"] = {"thinkingConfig": {"thinkingLevel": "minimal" if "lite" in model else "low"}}
+            try:
+                r = self._post(model, body)
+            except requests.RequestException as e:
+                print(f"{model}: нет ответа за {time.time() - began:.1f} с ({type(e).__name__})", flush=True)
+                error = "Gemini не отвечает. Проверь интернет или попробуй ещё раз"
+                self.limited[model] = time.time() + 30
+                continue
             if r.status_code == 400 and "thinking" in r.text.lower():
                 body.pop("generationConfig", None)
                 r = self._post(model, body)
@@ -73,7 +79,7 @@ class Brain:
         raise RuntimeError(error)
 
     def _post(self, model, body):
-        return requests.post(URL.format(model), json=body, timeout=90,
+        return requests.post(URL.format(model), json=body, timeout=(8, 25),
                              headers={"x-goog-api-key": config.d["api_key"]})
 
     def _drop_images(self):
@@ -90,9 +96,14 @@ class Brain:
             try:
                 control = False
                 quick_ok = not any(w in f" {text.lower()} " for w in (" и ", " потом ", " затем "))
+                deadline = time.time() + 150
                 for _ in range(30):
                     if tools.stop.is_set():
                         break
+                    if time.time() > deadline:
+                        del self.history[start:]
+                        return "Слишком долго, остановился. Попробуй сказать по-другому."
+                    tools.current = ""
                     content = self._call(control)["candidates"][0]["content"]
                     self.history.append(content)
                     calls = [p["functionCall"] for p in content.get("parts", []) if "functionCall" in p]

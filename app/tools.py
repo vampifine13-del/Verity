@@ -124,7 +124,7 @@ def open_website(url):
 
 def _ydl(**extra):
     import yt_dlp
-    return yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, **extra})
+    return yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 15, "retries": 2, **extra})
 
 
 def _find_video(query, latest_from_channel=False):
@@ -437,12 +437,21 @@ stop = threading.Event()  # пользователь просит останов
 step_aside = lambda x, y: lambda: None  # отодвинуть окно Verity, если клик попадает в него; возвращает "вернуть"
 
 
+current = ""  # что Verity делает прямо сейчас (показывается на панели)
+STEPS = {"open_app": "запускаю программу", "find_program": "ищу программу", "play_in_background": "ищу песню",
+         "open_youtube": "ищу видео", "open_website": "открываю сайт", "ask_chatgpt": "пишу в ChatGPT",
+         "open_and_type": "открываю и печатаю", "look_at_screen": "смотрю на экран", "click": "кликаю",
+         "type_text": "печатаю", "press_keys": "нажимаю клавиши", "wait": "жду загрузку"}
+
+
 def run(name, args):
     fn = FUNCS.get(name)
     if not fn:
         return f"Нет такой функции: {name}"
     if stop.is_set():
         return "Остановлено пользователем"
+    global current
+    current = STEPS.get(name, "")
     try:
         result = fn(**(args or {}))
     except Exception as e:

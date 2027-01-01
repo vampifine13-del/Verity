@@ -1,5 +1,6 @@
 """Звук: музыка с YouTube без окон, голос Verity и микрофон."""
 import asyncio, subprocess, sys, threading, time
+from collections import deque
 import numpy as np
 import sounddevice as sd
 import imageio_ffmpeg
@@ -82,7 +83,8 @@ def say(text):
     try:
         import edge_tts
         path = DATA / "say.mp3"
-        asyncio.run(edge_tts.Communicate(text[:600], config.d["voice"]).save(str(path)))
+        speech = edge_tts.Communicate(text[:600], config.d["voice"]).save(str(path))
+        asyncio.run(asyncio.wait_for(speech, 12))  # озвучка не должна подвешивать Verity
         speaking.set()
         music.duck = True
         voice.play(str(path)).join()
@@ -93,39 +95,85 @@ def say(text):
         speaking.clear()
 
 
-def record_phrase(stop_flag, start_timeout=None, max_len=12, cancel=lambda: False):
-    """Ждёт фразу и возвращает PCM 16 кГц (или None)."""
-    rate, block = 16000, 1600
-    noise, chunks, silence, started = 200.0, [], 0, False
-    begin = time.time()
-    with sd.RawInputStream(samplerate=rate, channels=1, dtype="int16", blocksize=block) as mic:
-        while not stop_flag.is_set():
-            raw, _ = mic.read(block)
-            raw = bytes(raw)
-            level = float(np.sqrt(np.mean(np.frombuffer(raw, np.int16).astype(np.float32) ** 2)))
-            loud = level > max(300, noise * 2.5)
-            if speaking.is_set() or cancel():
-                return None
+class Detector:
+    """Находит начало и конец фразы по громкости, подстраиваясь под шум в комнате."""
+
+    def __init__(self):
+        self.background = deque(maxlen=50)  # громкость тишины за последние секунды
+
+    def noise(self):
+        return sorted(self.background)[len(self.background) // 5] if self.background else 150.0
+
+    def start_level(self):
+        return max(250, self.noise() * 2.2)
+
+    def phrase(self, blocks, max_blocks=120, on_level=lambda level, limit, started: None):
+        """blocks - куски по 0.1 с: (байты, громкость). Возвращает звук фразы или None."""
+        chunks, levels, quiet, loud, peak = [], [], 0, 0, 0
+        started = False
+        for raw, level in blocks:
+            limit = self.start_level()
+            on_level(level, limit, started)
             if not started:
-                if loud:
-                    started = True
+                if len(self.background) >= 4 and level > limit:
+                    started, peak, loud = True, level, 1
                     chunks.append(raw)
                 else:
-                    noise = 0.95 * noise + 0.05 * level
+                    self.background.append(level)
                     chunks = (chunks + [raw])[-3:]
-                    if start_timeout and time.time() - begin > start_timeout:
-                        return None
+                continue
+            chunks.append(raw)
+            levels.append(level)
+            peak = max(peak, level)
+            if level < max(200, self.noise() * 1.6, peak * 0.2):
+                quiet += 1
             else:
-                chunks.append(raw)
-                silence = 0 if loud else silence + 1
-                if silence >= 7 or len(chunks) >= max_len * 10:
+                quiet, loud = 0, loud + 1
+            if len(levels) >= max_blocks:  # это не фраза, а новый шум: запоминаем его
+                self.background.extend(levels[-50:])
+                return b"".join(chunks)
+            if quiet >= 7:
+                if loud >= 2:
                     return b"".join(chunks)
-    return None
+                chunks, levels, quiet, loud, started = [], [], 0, 0, False  # щелчок
+        return None
+
+
+detector = Detector()
+
+
+def microphone_name():
+    try:
+        return sd.query_devices(kind="input")["name"]
+    except Exception:
+        return "не найден"
+
+
+def record_phrase(stop_flag, start_timeout=None, cancel=lambda: False, on_level=lambda *a: None):
+    """Ждёт фразу и возвращает PCM 16 кГц (или None)."""
+    began, heard = time.time(), []
+
+    def level_seen(level, limit, started):
+        if started:
+            heard.append(1)
+        on_level(level, limit, started)
+
+    def blocks(mic):
+        while not (stop_flag.is_set() or cancel() or speaking.is_set()):
+            if start_timeout and not heard and time.time() - began > start_timeout:
+                return
+            raw = bytes(mic.read(1600)[0])
+            yield raw, float(np.sqrt(np.mean(np.frombuffer(raw, np.int16).astype(np.float32) ** 2)))
+
+    with sd.RawInputStream(samplerate=16000, channels=1, dtype="int16", blocksize=1600) as mic:
+        return detector.phrase(blocks(mic), on_level=level_seen)
 
 
 def recognize(pcm):
     import speech_recognition as sr
+    recognizer = sr.Recognizer()
+    recognizer.operation_timeout = 8  # без этого может ждать ответа вечно
     try:
-        return sr.Recognizer().recognize_google(sr.AudioData(pcm, 16000, 2), language="ru-RU")
+        return recognizer.recognize_google(sr.AudioData(pcm, 16000, 2), language="ru-RU")
     except sr.UnknownValueError:
         return ""

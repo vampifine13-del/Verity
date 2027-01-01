@@ -20,6 +20,7 @@ SIZE = 190  # размер смайлика в пикселях
 HOTKEY = 0x52  # клавиша R (в русской раскладке на ней «К»)
 IMAGE = BASE / "verity.png"
 brain, events, quit_flag, mic_on = Brain(), queue.Queue(), threading.Event(), threading.Event()
+APP = None
 busy = threading.Semaphore(1)  # занят, пока выполняет прошлую просьбу
 
 
@@ -59,7 +60,8 @@ class App:
                               font=("Segoe UI", 12), width=32)
         self.entry.pack(fill="x", pady=(8, 0), ipady=4)
         self.entry.bind("<Return>", self.send)
-        self.mic_label = tk.Label(self.panel, text="● Микрофон включён (R - выключить)", bg=INK, fg=YELLOW,
+        self.working = None  # с какого момента думает
+        self.mic_label = tk.Label(self.panel, text="● Микрофон включён", bg=INK, fg=YELLOW,
                                   font=("Segoe UI", 10, "bold"), pady=3)
         self.panel.pack(side="right", anchor="n", padx=(0, 6), pady=(SIZE // 7, 0))
 
@@ -216,10 +218,21 @@ class App:
     def mic(self, on):
         if on:
             self.mic_label.pack(fill="x", pady=(8, 0))
-            self.show("Слушаю. Говори.")
+            self.show(f"Слушаю. Говори.\nМикрофон: {audio.microphone_name()}")
         else:
             self.mic_label.pack_forget()
             self.show("Микрофон выключен.")
+
+    def status(self, text):
+        if mic_on.is_set():
+            self.mic_label.config(text=text)
+
+    def started(self, said):
+        self.working, self.said = time.time(), said
+
+    def answered(self, text):
+        self.working = None
+        self.show(text)
 
     def poll(self):
         while not events.empty():
@@ -230,6 +243,13 @@ class App:
                 event()
             else:
                 self.show(event)
+        if self.working:
+            seconds = int(time.time() - self.working)
+            line = f"«{self.said[:80]}»\nДумаю… {seconds} с" + (f" ({tools.current})" if tools.current else "")
+            if seconds > 10:
+                line += "\nДержи Esc, чтобы отменить"
+            if self.text.cget("text") != line:
+                self.show(line)
         self.root.after(100, self.poll)
 
     def close(self):
@@ -241,9 +261,10 @@ class App:
 def handle(text):
     def work():
         with busy:
-            events.put("Думаю… " + f"«{text[:80]}»")
+            events.put(lambda: APP.started(text))
+            tools.current = ""
             answer = brain.ask(text)
-            events.put(answer)
+            events.put(lambda: APP.answered(answer))
             audio.say(answer)
     threading.Thread(target=work, daemon=True).start()
 
@@ -321,20 +342,46 @@ def command_from(said):
     return said
 
 
+def show_status(text):
+    events.put(lambda: APP.status(text))
+
+
+def show_level(level, limit, started):
+    """Полоска громкости: видно, что микрофон живой и что Verity слышит."""
+    bars = min(10, int(level / limit * 4))
+    meter = "▮" * bars + "▯" * (10 - bars)
+    if started:
+        show_status(f"● Слышу тебя  {meter}")
+    elif level < 5:
+        show_status("✖ Микрофон молчит: проверь его в Windows")
+    else:
+        show_status(f"● Слушаю  {meter}")
+
+
 def listen_loop():
     awaiting = 0
     while not quit_flag.is_set():
         try:
             on = mic_on.is_set()
-            if audio.speaking.is_set() or not (on or config.d["wake"]) or not busy.acquire(blocking=False):
+            if not (on or config.d["wake"]):
                 time.sleep(0.1)
                 continue
+            if audio.speaking.is_set() or not busy.acquire(blocking=False):
+                show_status("… Отвечаю, подожди" if audio.speaking.is_set() else "… Занят, пока не слушаю")
+                time.sleep(0.2)
+                continue
             busy.release()
-            pcm = audio.record_phrase(quit_flag, start_timeout=5, cancel=lambda: mic_on.is_set() != on)
+            pcm = audio.record_phrase(quit_flag, start_timeout=20, cancel=lambda: mic_on.is_set() != on,
+                                      on_level=show_level)
             if not pcm:
                 continue
+            show_status("… Распознаю")
+            began = time.time()
             said = audio.recognize(pcm)
+            print(f"распознано за {time.time() - began:.1f} с: {len(pcm) / 32000:.1f} с звука -> {said!r}", flush=True)
             if not said:
+                if on:
+                    events.put("Не разобрал. Скажи ещё раз, чуть громче.")
                 continue
             command = command_from(said)
             if command is None and time.time() < awaiting:
@@ -346,10 +393,12 @@ def listen_loop():
             elif command == "":
                 awaiting = time.time() + 8
                 events.put("Да?")
+            elif on:
+                events.put(f"Услышал «{said[:60]}», но играет музыка. Скажи «Верити, …»")
         except Exception as e:
             events.put(f"Микрофон/распознавание: {e}")
             print("MIC:", e, flush=True)
-            time.sleep(5)
+            time.sleep(3)
 
 
 def reminder_loop():
@@ -375,7 +424,7 @@ if __name__ == "__main__":
         if ctypes.windll.kernel32.GetLastError() == 183:
             sys.exit()  # уже запущена
         sys.stdout = sys.stderr = open(BASE / "data" / "log.txt", "a", encoding="utf-8", buffering=1)
-    app = App()
+    app = APP = App()
     tools.step_aside = make_step_aside(app)
     threading.Thread(target=escape_loop, daemon=True).start()
     threading.Thread(target=hotkey_loop, daemon=True).start()
