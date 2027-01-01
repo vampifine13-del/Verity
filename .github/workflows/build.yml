@@ -4,6 +4,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,9 +28,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: verity
+      - name: Скачать сборку
+        run: gh run download "${{ github.run_id }}" --name verity --repo "${{ github.repository }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Распаковать
         run: Expand-Archive Verity-Windows.zip -DestinationPath t
       - name: Проверить модули и окно
@@ -54,10 +59,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: verity
+      - name: Скачать сборку
+        run: gh run download "${{ github.run_id }}" --name verity --repo "${{ github.repository }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: gh release create "v1.0.${{ github.run_number }}" Verity-Windows.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Verity 1.0.${{ github.run_number }}" --notes "Скачай Verity-Windows.zip, распакуй всё и запусти Verity.exe."
         env:
           GH_TOKEN: ${{ github.token }}
