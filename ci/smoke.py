@@ -38,9 +38,47 @@ assert verity.ctrl_keys(event) == "break"
 app.root.update()
 assert app.key_entry.get() == "test-key-123", "Ctrl+V"
 app.key_window.destroy()
-app.ghost(True)
+import time, threading
+
+def on_screen():
+    app.root.update()
+    return app.root.winfo_viewable() and 0 <= app.root.winfo_x() < app.root.winfo_screenwidth() and app.root.winfo_y() >= 0
+
+# клик мимо окна не двигает его, клик по нему отодвигает и потом возвращает
+aside = verity.make_step_aside(app)
+app.place()
+aside(5, 900)()
+assert on_screen()
+done = []
+def click_on_verity():
+    back = aside(app.box[0] + 5, app.box[1] + 5)
+    done.append("away")
+    time.sleep(0.5)
+    back()
+    done.append("back")
+worker = threading.Thread(target=click_on_verity)
+worker.start()
+seen_away = False
+while worker.is_alive():
+    app.root.update()
+    seen_away = seen_away or app.root.winfo_x() < -1000
+    time.sleep(0.02)
+time.sleep(0.2)
 app.root.update()
-app.ghost(False)
+assert seen_away and on_screen(), "окно не отъехало или не вернулось"
+
+# после обычной просьбы смайлик остаётся на экране
+import brain as _brain
+verity.brain.ask = lambda text: "Сделал."
+verity.audio.say = lambda text: None
+verity.handle("открой блокнот")
+for _ in range(20):
+    app.root.update()
+    time.sleep(0.1)
+assert on_screen() and app.text.cget("text") == "Сделал.", "смайлик пропал после просьбы"
+app.keep_on_top()
+assert on_screen()
+print("смайлик не пропадает")
 
 # цикл управления с поддельным Gemini: действие -> снимок экрана -> ответ
 import json, brain, tools, requests

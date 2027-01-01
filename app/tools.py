@@ -248,7 +248,12 @@ def look_at_screen():
 def click(x, y, double=False):
     g = _gui()
     w, h = g.size()
-    g.click(int(x / 1000 * w), int(y / 1000 * h), clicks=2 if double else 1, interval=0.1)
+    px, py = int(x / 1000 * w), int(y / 1000 * h)
+    back = step_aside(px, py)
+    try:
+        g.click(px, py, clicks=2 if double else 1, interval=0.1)
+    finally:
+        back()
     return "Кликнул"
 
 
@@ -428,9 +433,8 @@ DECLARATIONS = [
 # после этих действий модель сразу получает снимок экрана (и сколько секунд перед ним ждать)
 SEE_AFTER = {"click": 0.7, "type_text": 0.7, "press_keys": 0.7, "scroll": 0.4, "focus_window": 0.5,
              "open_app": 2.5, "open_website": 2.5, "open_and_type": 1, "ask_chatgpt": 2, "open_roblox": 3}
-CONTROL = set(SEE_AFTER) | {"look_at_screen"}
 stop = threading.Event()  # пользователь просит остановиться
-on_control = lambda: None  # окно Verity прячется, чтобы не мешать кликам
+step_aside = lambda x, y: lambda: None  # отодвинуть окно Verity, если клик попадает в него; возвращает "вернуть"
 
 
 def run(name, args):
@@ -439,8 +443,6 @@ def run(name, args):
         return f"Нет такой функции: {name}"
     if stop.is_set():
         return "Остановлено пользователем"
-    if name in CONTROL:
-        on_control()
     try:
         result = fn(**(args or {}))
     except Exception as e:

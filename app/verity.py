@@ -70,10 +70,13 @@ class App:
             widget.bind("<Button-3>", lambda e: self.menu())
         self.place()
         r.after(100, self.poll)
+        r.after(1000, self.keep_on_top)
 
     def place(self):
         self.root.update_idletasks()
-        self.root.geometry(f"+{self.right - self.root.winfo_reqwidth()}+{self.y}")
+        w, h = self.root.winfo_reqwidth(), self.root.winfo_reqheight()
+        self.box = (self.right - w, self.y, w, h)  # где мы на экране (читают другие потоки)
+        self.root.geometry(f"+{self.right - w}+{self.y}")
 
     def draw_face(self):
         c = self.face
@@ -100,6 +103,7 @@ class App:
             x, self.y = self.start[2] + dx, self.start[3] + dy
             self.right = x + self.root.winfo_width()
             self.root.geometry(f"+{x}+{self.y}")
+            self.box = (x, self.y, self.root.winfo_width(), self.root.winfo_height())
 
     def release(self, e):
         if self.moved:
@@ -192,9 +196,22 @@ class App:
             Image.open(path).convert("RGBA").save(IMAGE)
             self.draw_face()
 
-    def ghost(self, on):
-        """Прозрачное окно не попадает на снимки и пропускает клики."""
-        self.root.attributes("-alpha", 0.0 if on else 1.0)
+    def move_away(self, away):
+        """Уезжает за край экрана на время клика и возвращается (фокус окон не меняется)."""
+        if away:
+            self.root.geometry("+-4000+-4000")
+            self.root.update_idletasks()
+        else:
+            self.place()
+
+    def keep_on_top(self):
+        """Другие окна могут перекрыть смайлик: раз в секунду поднимаем его, не забирая фокус."""
+        if sys.platform == "win32":
+            user = ctypes.windll.user32
+            hwnd = user.GetAncestor(self.root.winfo_id(), 2)
+            # HWND_TOPMOST; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+            user.SetWindowPos(ctypes.c_void_p(hwnd), ctypes.c_void_p(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10)
+        self.root.after(1000, self.keep_on_top)
 
     def mic(self, on):
         if on:
@@ -209,8 +226,8 @@ class App:
             event = events.get()
             if isinstance(event, tuple):
                 self.mic(event[1])
-            elif isinstance(event, bool):
-                self.ghost(event)
+            elif callable(event):
+                event()
             else:
                 self.show(event)
         self.root.after(100, self.poll)
@@ -225,10 +242,7 @@ def handle(text):
     def work():
         with busy:
             events.put("Думаю… " + f"«{text[:80]}»")
-            try:
-                answer = brain.ask(text)
-            finally:
-                events.put(False)  # снова показать Verity
+            answer = brain.ask(text)
             events.put(answer)
             audio.say(answer)
     threading.Thread(target=work, daemon=True).start()
@@ -238,9 +252,17 @@ def key_down(code):
     return sys.platform == "win32" and bool(ctypes.windll.user32.GetAsyncKeyState(code) & 0x8000)
 
 
-def hide_for_control():
-    events.put(True)
-    time.sleep(0.3)
+def make_step_aside(app):
+    def step_aside(x, y):
+        left, top = app.box[0], app.box[1]
+        if not (left <= x <= left + app.box[2] and top <= y <= top + app.box[3]):
+            return lambda: None
+        moved = threading.Event()
+        events.put(lambda: (app.move_away(True), moved.set()))
+        moved.wait(2)
+        time.sleep(0.1)
+        return lambda: events.put(lambda: app.move_away(False))
+    return step_aside
 
 
 def escape_loop():
@@ -252,7 +274,6 @@ def escape_loop():
             time.sleep(0.05)
         if time.time() - began >= 0.7 and key_down(0x1B):
             tools.stop.set()
-            events.put(False)
             events.put("Останавливаюсь.")
             while key_down(0x1B):
                 time.sleep(0.1)
@@ -355,7 +376,7 @@ if __name__ == "__main__":
             sys.exit()  # уже запущена
         sys.stdout = sys.stderr = open(BASE / "data" / "log.txt", "a", encoding="utf-8", buffering=1)
     app = App()
-    tools.on_control = hide_for_control
+    tools.step_aside = make_step_aside(app)
     threading.Thread(target=escape_loop, daemon=True).start()
     threading.Thread(target=hotkey_loop, daemon=True).start()
     threading.Thread(target=listen_loop, daemon=True).start()
