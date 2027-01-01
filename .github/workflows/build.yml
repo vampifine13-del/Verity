@@ -42,8 +42,8 @@ jobs:
           $env:TCL_LIBRARY = "$v\runtime\Library\lib\tcl8.6"
           $env:TK_LIBRARY = "$v\runtime\Library\lib\tk8.6"
           $env:PYTHONIOENCODING = "utf-8"
-          & "$v\runtime\python.exe" ci\smoke.py $v
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$v\runtime\python.exe" -X faulthandler -u ci\smoke.py $v
+          if ($LASTEXITCODE -ne 0) { "код выхода: $LASTEXITCODE"; & "$v\runtime\python.exe" -X faulthandler -v -c "print(1)" 2>&1 | Select-Object -Last 30; exit 1 }
       - name: Запустить Verity.exe
         shell: pwsh
         run: |
