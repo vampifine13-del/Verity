@@ -11,8 +11,12 @@ tar xzf "$W"/cpython-*.tar.gz -C "$W"
 mv "$W/python" "$OUT/runtime"
 
 # шахматный движок Stockfish (GPL-3, лицензия лежит рядом)
-gh release download -R official-stockfish/Stockfish -D "$W/sf" -p 'stockfish-windows-x86-64-avx2.zip'
-unzip -q "$W"/sf/*.zip -d "$W/sf"
+ASSETS=$(gh release view -R official-stockfish/Stockfish --json assets -q '.assets[].name')
+echo "$ASSETS"
+# имя архива меняется от версии к версии: берём Windows x86-64, лучше вариант avx2
+SF=$( (grep -i win <<<"$ASSETS" | grep -i x86-64 | grep -i avx2; grep -i win <<<"$ASSETS" | grep -i x86-64) | head -1)
+gh release download -R official-stockfish/Stockfish -D "$W/sf" -p "$SF"
+(cd "$W/sf" && case "$SF" in *.zip) unzip -q "$SF" ;; *) tar xf "$SF" ;; esac)
 mkdir -p "$OUT/engine"
 cp "$(find "$W/sf" -iname '*.exe' | head -1)" "$OUT/engine/stockfish.exe"
 find "$W/sf" \( -iname 'Copying*' -o -iname 'AUTHORS' \) -exec cp {} "$OUT/engine/" \;
