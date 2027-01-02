@@ -1,4 +1,5 @@
 """Простые команды выполняются сразу на ноутбуке, без запроса к Gemini."""
+import random
 import re
 import tools
 
@@ -8,6 +9,9 @@ MUSIC = {"стоп": ("stop",), "останови музыку": ("stop",), "в�
          "пауза": ("pause",), "поставь на паузу": ("pause",), "продолжи": ("resume",), "продолжай": ("resume",),
          "тише": ("volume", -20), "сделай потише": ("volume", -20), "громче": ("volume", 20),
          "сделай погромче": ("volume", 20)}
+
+
+DONE = ("Готово, друг!", "Сделано!", "Есть!", "Уже сделал.")
 
 
 def clean(text):
@@ -23,7 +27,7 @@ def handle(text):
         action, *step = MUSIC[t]
         volume = int(tools.music.volume * 100) + step[0] if step else None
         tools.run("music_control", {"action": action, "volume": volume})
-        return "Сделал."
+        return random.choice(DONE)
     chess_open = tools.chess_is_open()
     if re.fullmatch(r"(?:(?:давай|сыграем|играем|поиграем|открой|запусти|включи|хочу)(?: сыграть| поиграть| играть)?(?: в)? )?шахматы", t):
         return tools.run("start_chess", {})
@@ -41,7 +45,7 @@ def handle(text):
     name = m[1]
     if name in SITES:
         tools.run("open_website", {"url": SITES[name]})
-        return "Открыл."
+        return random.choice(("Открыл!", "Вот, открыл.", "Готово, смотри."))
     if name in ("роблокс", "roblox"):
         result = tools.run("open_roblox", {})
     elif tools.knows_app(name):  # только если название совпадает точно
@@ -49,4 +53,4 @@ def handle(text):
     else:
         return None
     done = result.get("done", "") if isinstance(result, dict) else result
-    return "Запустил." if done.startswith(("Запустил", "Запускаю")) else None
+    return random.choice(("Запускаю, друг!", "Уже запускаю!", "Есть, открываю.")) if done.startswith(("Запустил", "Запускаю")) else None

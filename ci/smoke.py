@@ -198,7 +198,7 @@ app.root.update()
 assert not tools.chess_is_open()
 
 # простые команды без Gemini
-assert local.handle("сделай потише") == "Сделал."
+assert local.handle("сделай потише") in local.DONE
 assert local.handle("открой то чего нет на компьютере") is None
 assert local.handle("напиши в чате привет") is None
 print("шахматы и быстрые команды работают")

@@ -55,7 +55,7 @@ class App:
         self.face.pack(side="right", anchor="n")
         self.draw_face()
         self.panel = tk.Frame(r, bg=YELLOW, padx=10, pady=10)
-        self.text = tk.Label(self.panel, text="Привет! Я Verity. Подержи R, чтобы включить микрофон.", bg=YELLOW, fg=INK,
+        self.text = tk.Label(self.panel, text="Привет, друг! Я Verity. Подержи R, и я тебя выслушаю.", bg=YELLOW, fg=INK,
                              wraplength=300, justify="left", font=("Segoe UI", 12, "bold"), anchor="w")
         self.text.pack(fill="x")
         self.entry = tk.Entry(self.panel, bg=LIGHT, fg=INK, insertbackground=INK, relief="flat",
@@ -220,7 +220,7 @@ class App:
     def mic(self, on):
         if on:
             self.mic_label.pack(fill="x", pady=(8, 0))
-            self.show(f"Слушаю. Говори.\nМикрофон: {audio.microphone_name()}")
+            self.show(f"Я весь внимание! Говори.\nМикрофон: {audio.microphone_name()}")
         else:
             self.mic_label.pack_forget()
             self.show("Микрофон выключен.")
@@ -320,7 +320,7 @@ def make_chess_ui(app):
                     game.hint()
                     answer.append("Смотрю.")
                 else:
-                    answer.append("Играем! Ты белыми, ходи.")
+                    answer.append("Играем! Ты белыми, твой ход, друг.")
             except Exception as e:
                 answer.append(f"Не получилось открыть шахматы: {e}")
             finally:
@@ -428,7 +428,7 @@ def listen_loop():
             print(f"распознано за {time.time() - began:.1f} с: {len(pcm) / 32000:.1f} с звука -> {said!r}", flush=True)
             if not said:
                 if on:
-                    events.put("Не разобрал. Скажи ещё раз, чуть громче.")
+                    events.put("Ой, не разобрал. Повтори чуть громче?")
                 continue
             command = command_from(said)
             if command is None and time.time() < awaiting:
@@ -439,7 +439,7 @@ def listen_loop():
                 time.sleep(0.3)
             elif command == "":
                 awaiting = time.time() + 8
-                events.put("Да?")
+                events.put("Да, друг?")
             elif on:
                 events.put(f"Услышал «{said[:60]}», но играет музыка. Скажи «Верити, …»")
         except Exception as e:
