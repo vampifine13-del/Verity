@@ -203,6 +203,7 @@ assert local.handle("открой то чего нет на компьютере
 assert local.handle("напиши в чате привет") is None
 print("шахматы и быстрые команды работают")
 # голос: настоящая озвучка через интернет (сервер Microsoft иногда отказывает - это не ошибка сборки)
+from core import DATA
 for style in audio_module.STYLES:
     config.d["style"] = style
     try:
@@ -211,7 +212,7 @@ for style in audio_module.STYLES:
         assert (DATA / "voice.mp3").stat().st_size > 1000
         print(f"голос {style}: ок за {time.time() - began:.1f} с")
     except Exception as e:
-        print(f"голос {style}: не проверен ({type(e).__name__})")
+        print(f"голос {style}: не проверен ({type(e).__name__}: {e})")
 
 # простая болтовня - почти без размышлений, сложная задача - с ними
 levels = []
