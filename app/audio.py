@@ -1,5 +1,5 @@
 """Звук: музыка с YouTube без окон, голос Verity и микрофон."""
-import asyncio, subprocess, sys, threading, time
+import asyncio, re, subprocess, sys, threading, time
 from collections import deque
 import numpy as np
 import sounddevice as sd
@@ -77,22 +77,59 @@ voice.volume = 1.0
 speaking = threading.Event()
 
 
+STYLES = {"Бодрый": ("+12%", "+14Hz"), "Обычный": ("+10%", "+0Hz"),
+          "Спокойный": ("-4%", "-4Hz"), "Низкий": ("+4%", "-16Hz")}  # (скорость, высота)
+_say_lock = threading.Lock()
+_interrupted = threading.Event()
+
+
+def synthesize(text, path):
+    import edge_tts
+    rate, pitch = STYLES.get(config.d["style"], STYLES["Бодрый"])
+    speech = edge_tts.Communicate(text, config.d["voice"], rate=rate, pitch=pitch).save(str(path))
+    asyncio.run(asyncio.wait_for(speech, 12))  # озвучка не должна подвешивать Verity
+
+
+def shut_up():
+    _interrupted.set()
+    voice.stop()
+
+
 def say(text):
     if not config.d["speak"] or not text:
         return
-    try:
-        import edge_tts
-        path = DATA / "say.mp3"
-        speech = edge_tts.Communicate(text[:600], config.d["voice"]).save(str(path))
-        asyncio.run(asyncio.wait_for(speech, 12))  # озвучка не должна подвешивать Verity
-        speaking.set()
-        music.duck = True
-        voice.play(str(path)).join()
-    except Exception as e:
-        print("TTS:", e)
-    finally:
-        music.duck = False
-        speaking.clear()
+    parts = [p for p in re.split(r"(?<=[.!?…])\s+", text[:600].strip(), maxsplit=1) if p]
+    with _say_lock:
+        _interrupted.clear()
+        paths = [DATA / f"say{i}.mp3" for i in range(len(parts))]
+        ready = [threading.Event() for _ in parts]
+        failed = [False] * len(parts)
+
+        def make(i):
+            try:
+                synthesize(parts[i], paths[i])
+            except Exception as e:
+                failed[i] = True
+                print("TTS:", e, flush=True)
+            ready[i].set()
+
+        try:
+            for i in range(1, len(parts)):
+                threading.Thread(target=make, args=(i,), daemon=True).start()
+            if parts:
+                make(0)
+            for i in range(len(parts)):
+                ready[i].wait(15)
+                if _interrupted.is_set() or failed[i] or not ready[i].is_set():
+                    break
+                speaking.set()
+                music.duck = True
+                voice.play(str(paths[i])).join()
+        except Exception as e:
+            print("TTS:", e, flush=True)
+        finally:
+            music.duck = False
+            speaking.clear()
 
 
 class Detector:
@@ -132,7 +169,7 @@ class Detector:
             if len(levels) >= max_blocks:  # это не фраза, а новый шум: запоминаем его
                 self.background.extend(levels[-50:])
                 return b"".join(chunks)
-            if quiet >= 7:
+            if quiet >= 6:
                 if loud >= 2:
                     return b"".join(chunks)
                 chunks, levels, quiet, loud, started = [], [], 0, 0, False  # щелчок

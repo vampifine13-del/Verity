@@ -139,10 +139,20 @@ class App:
         for key, label in (("wake", "Слушать без кнопки («Верити, ...»)"), ("speak", "Отвечать голосом")):
             mark = "✓ " if config.d[key] else "   "
             m.add_command(label=mark + label, command=lambda k=key: self.toggle(k))
+        voices = tk.Menu(m, tearoff=0)
+        for name in audio.STYLES:
+            mark = "✓ " if config.d["style"] == name else "   "
+            voices.add_command(label=mark + name, command=lambda n=name: self.set_style(n))
+        m.add_cascade(label="Голос", menu=voices)
         m.add_command(label="Остановить музыку", command=audio.music.stop)
         m.add_separator()
         m.add_command(label="Выход", command=self.close)
         m.tk_popup(*self.root.winfo_pointerxy())
+
+    def set_style(self, name):
+        config.d["style"] = name
+        config.save()
+        threading.Thread(target=audio.say, args=("Привет, друг! Вот так я теперь звучу.",), daemon=True).start()
 
     def toggle(self, key):
         config.d[key] = not config.d[key]
@@ -351,7 +361,7 @@ def toggle_mic():
     if mic_on.is_set():
         mic_on.clear()
     else:
-        audio.voice.stop()
+        audio.shut_up()
         mic_on.set()
     events.put(("mic", mic_on.is_set()))
     if sys.platform == "win32":

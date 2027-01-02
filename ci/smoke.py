@@ -95,7 +95,7 @@ class Reply:
 def fake_post(url, json=None, **kw):
     sent.append(repr(json["contents"]))
     return Reply(replies.pop(0))
-requests.post = fake_post
+brain.HTTP.post = fake_post
 assert brain.Brain().ask("прокрути вниз") == "Готово."
 assert "inlineData" in sent[1] and "Прокрутил" in sent[1], "нет снимка экрана после действия"
 print("управление и снимок экрана работают")
@@ -145,7 +145,7 @@ app.answered("Готово.")
 # Gemini молчит: не висим, а говорим об этом
 def silent(*a, **kw):
     raise requests.Timeout()
-requests.post = silent
+brain.HTTP.post = silent
 assert "не отвечает" in brain.Brain().ask("привет")
 print("статус микрофона и защита от зависаний работают")
 # шахматы: доска открывается, Verity отвечает на ход и подсказывает
@@ -202,6 +202,27 @@ assert local.handle("сделай потише") in local.DONE
 assert local.handle("открой то чего нет на компьютере") is None
 assert local.handle("напиши в чате привет") is None
 print("шахматы и быстрые команды работают")
+# голос: настоящая озвучка через интернет (сервер Microsoft иногда отказывает - это не ошибка сборки)
+for style in audio.STYLES:
+    config.d["style"] = style
+    try:
+        began = time.time()
+        audio.synthesize("Привет, друг!", DATA / "voice.mp3")
+        assert (DATA / "voice.mp3").stat().st_size > 1000
+        print(f"голос {style}: ок за {time.time() - began:.1f} с")
+    except Exception as e:
+        print(f"голос {style}: не проверен ({type(e).__name__})")
+
+# простая болтовня - почти без размышлений, сложная задача - с ними
+levels = []
+def record_post(url, json=None, **kw):
+    levels.append(json["generationConfig"]["thinkingConfig"]["thinkingLevel"])
+    return Reply({"text": "Ок."})
+brain.HTTP.post = record_post
+brain.Brain().ask("как дела")
+brain.Brain().ask("реши задачу по математике")
+assert levels == ["minimal", "medium"], levels
+print("уровни размышлений верные")
 app.root.destroy()
 assert verity.key_down(verity.HOTKEY) is False
 

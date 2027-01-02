@@ -1,4 +1,5 @@
 """Разговор с Gemini: модель сама выбирает, какие функции вызвать."""
+import re
 import threading
 import time
 from datetime import datetime
@@ -35,6 +36,10 @@ SYSTEM = """Ты Verity - жёлтый улыбающийся помощник, 
 QUICK = {"start_chess", "play_in_background", "open_youtube", "music_control", "add_reminder", "delete_reminder"}
 
 
+HTTP = requests.Session()  # одно соединение на все запросы: не тратим время на подключение
+HARD = re.compile(r"объясни|реши|подумай|напиши|придумай|почему|сравни|составь|переведи|расскажи|задач|урок|код")
+
+
 class Brain:
     def __init__(self):
         self.history = []
@@ -47,17 +52,19 @@ class Brain:
         return (f"{SYSTEM}\nСейчас: {datetime.now():%Y-%m-%d %H:%M, %A}.\n"
                 f"Что известно о пользователе:\n{facts}\nЗапомненные программы: {apps}")
 
-    def _call(self):
+    def _call(self, level="minimal", smart=False):
         body = {"systemInstruction": {"parts": [{"text": self._system()}]},
                 "contents": self.history,
                 "tools": [{"functionDeclarations": tools.DECLARATIONS}]}
         error = "нет моделей"
         # сначала быстрые lite-модели: у них на бесплатном ключе в разы больше запросов в день
         order = sorted(config.d["models"], key=lambda m: "lite" not in m)
+        if smart:  # «подумай» - большая модель (у неё мало запросов в день, поэтому только по просьбе)
+            order = sorted(config.d["models"], key=lambda m: "lite" in m)
         free = [m for m in order if self.limited.get(m, 0) < time.time()]
         for model in free or order:
             began = time.time()
-            body["generationConfig"] = {"thinkingConfig": {"thinkingLevel": "minimal" if "lite" in model else "low"}}
+            body["generationConfig"] = {"thinkingConfig": {"thinkingLevel": level}}
             try:
                 r = self._post(model, body)
             except requests.RequestException as e:
@@ -88,7 +95,7 @@ class Brain:
         raise RuntimeError(error)
 
     def _post(self, model, body):
-        return requests.post(URL.format(model), json=body, timeout=(8, 25),
+        return HTTP.post(URL.format(model), json=body, timeout=(8, 25),
                              headers={"x-goog-api-key": config.d["api_key"]})
 
     def _drop_images(self):
@@ -105,6 +112,7 @@ class Brain:
             try:
                 quick_ok = not any(w in f" {text.lower()} " for w in (" и ", " потом ", " затем "))
                 deadline = time.time() + 150
+                hard = bool(HARD.search(text.lower()))
                 for _ in range(30):
                     if tools.stop.is_set():
                         break
@@ -112,7 +120,9 @@ class Brain:
                         del self.history[start:]
                         return "Слишком долго, остановился. Попробуй сказать по-другому."
                     tools.current = ""
-                    content = self._call()["candidates"][0]["content"]
+                    screen = any("inlineData" in p for p in self.history[-1]["parts"])
+                    level = "medium" if hard else "low" if screen else "minimal"
+                    content = self._call(level, smart="подумай" in text.lower())["candidates"][0]["content"]
                     self.history.append(content)
                     calls = [p["functionCall"] for p in content.get("parts", []) if "functionCall" in p]
                     if not calls:
@@ -149,5 +159,5 @@ class Brain:
         # старые скриншоты не храним, историю режем только по началу реплики
         self._drop_images()
         starts = [i for i, t in enumerate(self.history) if t.get("role") == "user" and "text" in t["parts"][0]]
-        if len(starts) > 8:
-            del self.history[: starts[-8]]
+        if len(starts) > 5:  # короче история - быстрее ответ
+            del self.history[: starts[-5]]
