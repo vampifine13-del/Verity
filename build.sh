@@ -10,6 +10,13 @@ gh release download -R astral-sh/python-build-standalone -D "$W" \
 tar xzf "$W"/cpython-*.tar.gz -C "$W"
 mv "$W/python" "$OUT/runtime"
 
+# шахматный движок Stockfish (GPL-3, лицензия лежит рядом)
+gh release download -R official-stockfish/Stockfish -D "$W/sf" -p 'stockfish-windows-x86-64-avx2.zip'
+unzip -q "$W"/sf/*.zip -d "$W/sf"
+mkdir -p "$OUT/engine"
+cp "$(find "$W/sf" -iname '*.exe' | head -1)" "$OUT/engine/stockfish.exe"
+find "$W/sf" \( -iname 'Copying*' -o -iname 'AUTHORS' \) -exec cp {} "$OUT/engine/" \;
+
 # 2. библиотеки для Windows
 python3 -m pip wheel -q --no-deps -w "$W/wh" -r requirements-src.txt
 python3 -m pip install -q --no-deps --target "$OUT/lib" --platform win_amd64 --python-version 3.12 \

@@ -63,6 +63,7 @@ def open_app(name):
         return f"Запустил по памяти: {saved}"
     apps = installed_apps()
     low = {n.lower(): n for n in apps}
+    low.update({n.lower().replace("ё", "е"): n for n in apps})
     hits = [low[key]] if key in low else [n for l, n in low.items() if key in l]
     if not hits:
         hits = [low[l] for l in difflib.get_close_matches(key, low, 3, 0.6)]
@@ -326,6 +327,23 @@ def power(action):
     return "Выполняю"
 
 
+# ---------- шахматы (окно подключает verity.py) ----------
+chess_ui = lambda action: "Шахматы недоступны"
+chess_is_open = lambda: False
+
+
+def start_chess():
+    return chess_ui("start")
+
+
+def chess_hint():
+    return chess_ui("hint")
+
+
+def knows_app(name):
+    return name in memory.d["apps"] or name in {n.lower().replace("ё", "е") for n in installed_apps()}
+
+
 # ---------- открыть и написать ----------
 def _window_title():
     if not WIN:
@@ -406,6 +424,8 @@ DECLARATIONS = [
     _d(find_program, "Найти exe/ярлык на дисках, если open_app не нашёл", ["name"], name=S),
     _d(remember_app, "Запомнить, где лежит программа (alias - как её называет пользователь)", ["alias", "path"], alias=S, path=S),
     _d(close_app, "Закрыть процесс", ["process_name"], process_name=S),
+    _d(start_chess, "Открыть доску и играть с пользователем в шахматы"),
+    _d(chess_hint, "Подсказать пользователю лучший ход в открытой шахматной партии"),
     _d(ask_chatgpt, "Открыть ChatGPT, отправить ему запрос и нажать Enter. Картинки/фото тоже: text='Сгенерируй фото: ...'", ["text"], text=S),
     _d(scroll, "Прокрутить колёсиком: direction = up|down", ["direction"], direction=S, times=I),
     _d(focus_window, "Переключиться на открытое окно по части названия", ["title"], title=S),

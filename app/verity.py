@@ -11,6 +11,8 @@ os.environ["PATH"] = str(_here.parent / "lib" / "bin") + os.pathsep + os.environ
 
 from PIL import Image, ImageTk
 import audio
+import chess_game
+import local
 import tools
 from brain import Brain
 from core import BASE, config, reminders
@@ -263,7 +265,12 @@ def handle(text):
         with busy:
             events.put(lambda: APP.started(text))
             tools.current = ""
-            answer = brain.ask(text)
+            try:
+                answer = local.handle(text)  # простое - сразу, без интернет-модели
+            except Exception as e:
+                print("local:", e, flush=True)
+                answer = None
+            answer = answer or brain.ask(text)
             events.put(lambda: APP.answered(answer))
             audio.say(answer)
     threading.Thread(target=work, daemon=True).start()
@@ -284,6 +291,46 @@ def make_step_aside(app):
         time.sleep(0.1)
         return lambda: events.put(lambda: app.move_away(False))
     return step_aside
+
+
+def make_chess_ui(app):
+    window = [None]
+
+    def is_open():
+        return window[0] is not None and window[0][1]
+
+    def ui(action):
+        """Вызывается из рабочего потока, окно меняет только поток интерфейса."""
+        done, answer = threading.Event(), []
+
+        def on_ui():
+            try:
+                game = window[0][0] if window[0] else None
+                if game is None or not game.alive():
+                    if action == "hint":
+                        answer.append("Сначала начни партию: скажи «давай в шахматы».")
+                        return
+                    game = chess_game.ChessWindow(app.root, events.put,
+                                                  lambda t: threading.Thread(target=audio.say, args=(t,), daemon=True).start())
+                    window[0] = [game, True]
+                    game.w.bind("<Destroy>", lambda e: window.__setitem__(0, None) if e.widget is game.w else None)
+                game.w.deiconify()
+                game.w.lift()
+                if action == "hint":
+                    game.hint()
+                    answer.append("Смотрю.")
+                else:
+                    answer.append("Играем! Ты белыми, ходи.")
+            except Exception as e:
+                answer.append(f"Не получилось открыть шахматы: {e}")
+            finally:
+                done.set()
+
+        events.put(on_ui)
+        done.wait(15)
+        return answer[0] if answer else "Шахматы не открылись"
+
+    return ui, is_open
 
 
 def escape_loop():
@@ -426,6 +473,8 @@ if __name__ == "__main__":
         sys.stdout = sys.stderr = open(BASE / "data" / "log.txt", "a", encoding="utf-8", buffering=1)
     app = APP = App()
     tools.step_aside = make_step_aside(app)
+    tools.chess_ui, tools.chess_is_open = make_chess_ui(app)
+    threading.Thread(target=tools.installed_apps, daemon=True).start()  # список программ заранее
     threading.Thread(target=escape_loop, daemon=True).start()
     threading.Thread(target=hotkey_loop, daemon=True).start()
     threading.Thread(target=listen_loop, daemon=True).start()

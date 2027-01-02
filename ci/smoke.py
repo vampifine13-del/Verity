@@ -148,6 +148,60 @@ def silent(*a, **kw):
 requests.post = silent
 assert "не отвечает" in brain.Brain().ask("привет")
 print("статус микрофона и защита от зависаний работают")
+# шахматы: доска открывается, Verity отвечает на ход и подсказывает
+import local, chess
+tools.chess_ui, tools.chess_is_open = verity.make_chess_ui(app)
+
+def in_background(fn):
+    out = []
+    worker = threading.Thread(target=lambda: out.append(fn()))
+    worker.start()
+    while worker.is_alive():
+        app.poll()
+        app.root.update()
+        time.sleep(0.02)
+    return out[0]
+
+def pump(seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        app.poll()
+        app.root.update()
+        time.sleep(0.02)
+
+said = []
+verity.audio.say = said.append
+assert "Играем" in in_background(lambda: local.handle("Верити, давай в шахматы!"))
+assert tools.chess_is_open()
+game_window = [w for w in app.root.winfo_children() if w.winfo_class() == "Toplevel"]
+assert game_window, "нет окна шахмат"
+import chess_game, gc
+game = [o for o in gc.get_objects() if isinstance(o, chess_game.ChessWindow)][0]
+began = time.time()
+game.tap(chess.E2)
+game.tap(chess.E4)
+while len(game.board.move_stack) < 2 and time.time() - began < 10:
+    pump(0.05)
+assert len(game.board.move_stack) == 2, "Verity не сделал ход"
+print(f"ответный ход за {time.time() - began:.2f} с:", game.status.cget("text"))
+assert in_background(lambda: local.handle("подскажи")) == "Смотрю."
+pump(2)
+assert game.hint_move in game.board.legal_moves and "Ходи так" in said[-1]
+print(said[-1])
+game.w.geometry("+0+0")
+pump(1)
+from PIL import ImageGrab
+x, y = game.w.winfo_rootx(), game.w.winfo_rooty()
+ImageGrab.grab((x, y, x + game.w.winfo_width(), y + game.w.winfo_height())).save("chess.png")
+game.close()
+app.root.update()
+assert not tools.chess_is_open()
+
+# простые команды без Gemini
+assert local.handle("сделай потише") == "Сделал."
+assert local.handle("открой то чего нет на компьютере") is None
+assert local.handle("напиши в чате привет") is None
+print("шахматы и быстрые команды работают")
 app.root.destroy()
 assert verity.key_down(verity.HOTKEY) is False
 

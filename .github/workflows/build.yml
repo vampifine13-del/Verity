@@ -43,6 +43,10 @@ jobs:
           $env:PYTHONIOENCODING = "utf-8"
           & "$v\runtime\python.exe" -X faulthandler -u ci\smoke.py $v
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: chess.png
       - name: Запустить Verity.exe
         shell: pwsh
         run: |
